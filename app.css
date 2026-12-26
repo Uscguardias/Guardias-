@@ -245,3 +245,4 @@ input[type=date],input[type=time],input[type=month]{appearance:none;-webkit-appe
 .tira b.kG,.tira b.kM,.tira b.kT,.tira b.kD,.tira b.kV,.tira b.kP{color:#1c2621}.tira b.kR{color:var(--ink)}
 details.nav summary{display:flex;align-items:baseline;gap:10px;cursor:pointer;list-style:none}details.nav summary::-webkit-details-marker{display:none}details.nav summary b{flex:1}details.nav small{color:var(--mu);font-size:14px}.gsp .block:not(.pl){background:none}.gsp .block.pl{border-top:1px solid var(--ln)}
 .dia.mi .pn.va{color:#f9c178;border-color:#f9c178}
+.mg-tramo{padding:0 10px}.sem-c h2{white-space:nowrap}
