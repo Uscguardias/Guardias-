@@ -48,13 +48,17 @@ function leerOrdenHist(){ return leer('OrdenHist').map(function(r){ let o=[]; tr
 function leerCob(){ return leer('Coberturas').map(function(r){ return {id:r.Id,fecha:r.Fecha,ausente:r.Ausente,cubre:r.Cubre,motivo:r.Motivo,autor:r.Autor,creado:r.Creado,_row:r._row}; }); }
 // Opciones que el propietario puede activar o desactivar a cada Master
 const OPCIONES_MASTER={
+  cambios:'Hacer, anular y cancelar cambios de guardia',
+  editar:'Editar días a mano',
+  coberturas:'Cubrir ausencias con la imaginaria',
+  bloquear:'Bloquear y desbloquear meses',
   aprobar:'Aprobar o rechazar vacaciones y permisos',
   incidencias:'Poner vacaciones, bajas, permisos, presente y tiro',
-  editar:'Editar días a mano',
-  cambios:'Hacer, anular y cancelar cambios de guardia',
-  integrantes:'Añadir, ordenar y quitar integrantes y dar PIN',
+  actividades:'Convocar y quitar actividades de la sección',
+  integrantes:'Añadir, ordenar y quitar integrantes, sus contactos y su PIN',
+  turnos:'Cambiar la duración y la forma de los turnos',
   ajustes:'Inicio del cuadrante, Navidad y festivos',
-  bloquear:'Bloquear y desbloquear meses',
+  nucleo:'Activar y cambiar las fechas del núcleo de reacción',
   exportar:'Exportar a hoja de cálculo',
   registro:'Ver el registro',
   ordenes:'Usar el chat de órdenes'
@@ -514,7 +518,7 @@ function accionAut(a,P,yoId){
       bump(); return fin();
     }
     case 'cubrirAusencia': {
-      soloMaster('editar'); const d=fecha(P.fecha), aus=existe(P.ausente), cub=existe(P.cubre);
+      soloMaster('coberturas'); const d=fecha(P.fecha), aus=existe(P.ausente), cub=existe(P.cubre);
       const motivo=String(P.motivo||'').trim().slice(0,300); if(!motivo) throw new Error('Escribe el motivo de la ausencia.');
       if(leerBloqueos()[d.slice(0,7)]) throw new Error('Ese mes está bloqueado y no se puede reordenar. Desbloquéalo primero o cambia el día a mano.');
       const m=motorServidor(C,ps), f=m.finalOf(d);
@@ -530,7 +534,7 @@ function accionAut(a,P,yoId){
       bump(); return fin();
     }
     case 'quitarCobertura': {
-      soloMaster('editar'); const c=leerCob().find(function(x){return x.id===P.id;}); if(!c) return fin();
+      soloMaster('coberturas'); const c=leerCob().find(function(x){return x.id===P.id;}); if(!c) return fin();
       if(leerBloqueos()[c.fecha.slice(0,7)]) throw new Error('Ese mes está bloqueado. Desbloquéalo primero.');
       borrarFila('Coberturas',c._row);
       registro(yo.id,'Cobertura de imaginaria',yo.nombre+' deshace la cobertura del '+fmtCorto(c.fecha)+' ('+nom(ps,c.cubre)+' por '+nom(ps,c.ausente)+'). El cuadrante vuelve a como estaba.',c.fecha,c.id);
@@ -569,7 +573,7 @@ function accionAut(a,P,yoId){
       return fin();
     }
     case 'setConfig': {
-      soloMaster('ajustes'); const cambios=[];
+      soloMaster(); if(P.nucleo) soloMaster('nucleo'); if(P.ancla||P.horaInicio||P.navidad||P.festivos||!P.nucleo) soloMaster('ajustes'); const cambios=[];
       if(P.ancla){ fecha(P.ancla.fecha,'inicio'); existe(P.ancla.miembroId); setCfg('AnclaFecha',P.ancla.fecha); setCfg('AnclaId',P.ancla.miembroId); cambios.push('inicio el '+fmtCorto(P.ancla.fecha)+' con '+nom(ps,P.ancla.miembroId)); }
       if(P.horaInicio&&/^\d{2}:\d{2}$/.test(P.horaInicio)&&P.horaInicio!==C.HoraInicio){ ponerSistema({inicio:P.horaInicio},hoy()); cambios.push('entrada a las '+P.horaInicio); }
       if(P.navidad&&typeof P.navidad==='object'){ const nv={}; Object.keys(P.navidad).forEach(function(k){ if(/^\d{4}$/.test(k)&&P.navidad[k]) nv[k]=fecha(P.navidad[k],'Navidad'); }); setCfg('Navidad',JSON.stringify(nv)); cambios.push('fechas de Navidad'); }

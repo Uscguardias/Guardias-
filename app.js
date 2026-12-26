@@ -584,22 +584,22 @@ function viewSheet(d){
     <label class="f" for="mi-a">Entra de imaginaria<select id="mi-a"><option value="">Elige…</option>${S.orden.map(m=>{ const mo=x.imaginaria.includes(m.id)?'ya está de imaginaria':S.motor.motivoNoImag(m.id,d)||''; return `<option value="${m.id}"${mo?' disabled':''}>${esc(m.nombre)}${mo?' — '+esc(mo):''}</option>`; }).join('')}</select></label></div>
     <div class="row"><button class="btn pri" data-act="mi-save" data-arg="${d}">Nombrar imaginaria</button></div></div>`;
   }
-  if(op('editar')&&(fun('coberturas')||fun('edicion'))){
+  { const pE=op('editar')&&fun('edicion'), pC=op('coberturas')&&fun('coberturas'); if(pE||pC){
     const cs=(S.data.coberturas||[]).filter(c=>c.fecha===d);
-    cs.forEach(c=>{ h+=`<p class="note" style="margin-bottom:8px"><b>${esc(nombre(c.cubre))}</b> entró de imaginaria a cubrir a <b>${esc(nombre(c.ausente))}</b>.${c.motivo?' Motivo: '+esc(c.motivo):''} <button class="btn sm ghost" data-act="cob-del" data-arg="${c.id}">Deshacer</button></p>`; });
+    if(pC) cs.forEach(c=>{ h+=`<p class="note" style="margin-bottom:8px"><b>${esc(nombre(c.cubre))}</b> entró de imaginaria a cubrir a <b>${esc(nombre(c.ausente))}</b>.${c.motivo?' Motivo: '+esc(c.motivo):''} <button class="btn sm ghost" data-act="cob-del" data-arg="${c.id}">Deshacer</button></p>`; });
     const imag=(dia(D.add(d,1))||{fin:[]}).fin.filter(id=>id&&!x.fin.includes(id));
     const otros=S.orden.filter(m=>!x.fin.includes(m.id)&&!imag.includes(m.id));
     const optC=m=>{ const u=S.motor.unavail(m.id,d); return `<option value="${m.id}"${u?' disabled':''}>${esc(m.nombre)}${u?' — '+esc(u):''}</option>`; };
-    if(fun('coberturas')) h+=`<div class="block"><h4>Entra la imaginaria a cubrir una ausencia</h4><p class="small muted">Marca quién falta y quién de la imaginaria entra a cubrirle. Quien cubre ya no hace su siguiente guardia y el cuadrante se reordena desde ahí. Se avisa a los dos.</p>
+    if(pC) h+=`<div class="block"><h4>Entra la imaginaria a cubrir una ausencia</h4><p class="small muted">Marca quién falta y quién de la imaginaria entra a cubrirle. Quien cubre ya no hace su siguiente guardia y el cuadrante se reordena desde ahí. Se avisa a los dos.</p>
     <div class="grid2"><label class="f" for="cob-a">Falta<select id="cob-a"><option value="">Elige quién falta…</option>${x.fin.filter(Boolean).map(id=>`<option value="${id}">${esc(nombre(id))}</option>`).join('')}</select></label>
     <label class="f" for="cob-c">Entra a cubrir<select id="cob-c"><option value="">Elige quién entra…</option><optgroup label="Imaginaria de este día">${imag.map(id=>optC(S.byId[id])).join('')}</optgroup><optgroup label="Otros">${otros.map(optC).join('')}</optgroup></select></label>
     <label class="f" for="cob-m" style="grid-column:1/-1">Motivo de la ausencia<input id="cob-m" maxlength="300" placeholder="Ej.: baja médica, urgencia familiar…"></label></div>
     <div class="row"><button class="btn pri" data-act="cob-add" data-arg="${d}">Registrar cobertura</button></div></div>`;
-    if(fun('edicion')) h+=`<div class="block"><h4>Editar este día</h4><div class="grid2">`+x.base.map((_,i)=>{ const cur=(S.data.ed[d]?(S.data.ed[d].miembros||[])[i]:x.base[i])||''; return `<label class="f" for="ed-${i}">Puesto ${i+1}<select id="ed-${i}"><option value="">Por cubrir</option>${opciones(d,cur)}</select></label>`; }).join('')+`</div>
+    if(pE) h+=`<div class="block"><h4>Editar este día</h4><div class="grid2">`+x.base.map((_,i)=>{ const cur=(S.data.ed[d]?(S.data.ed[d].miembros||[])[i]:x.base[i])||''; return `<label class="f" for="ed-${i}">Puesto ${i+1}<select id="ed-${i}"><option value="">Por cubrir</option>${opciones(d,cur)}</select></label>`; }).join('')+`</div>
     <label class="f" for="ed-mot" style="margin-top:8px">Motivo del cambio y por qué (obligatorio)<textarea id="ed-mot" rows="2" maxlength="300" placeholder="Ej.: entra Soler porque Robles tiene juicio ese día">${esc(x.edicion&&x.edicion.motivo||'')}</textarea></label>
     <p class="small muted">El motivo queda como nota en el cuadrante y en el Excel, y se avisa a quien entra o sale. Los cambios de guardia de los integrantes se aplican encima de esta edición.</p>
     <div class="row"><button class="btn pri" data-act="ed-save" data-arg="${d}">Guardar día</button>${x.editado?`<button class="btn" data-act="ed-reset" data-arg="${d}">Volver al automático</button>`:''}</div></div>`;
-  }
+  } }
   if(fun('notas')) h+=`<div class="block"><h4>Mi nota</h4><label class="f" for="nota-${d}">Solo la ves tú<input id="nota-${d}" maxlength="80" value="${esc(E.notas[d]||'')}" placeholder="Dentista, cumpleaños"></label><div class="row"><button class="btn" data-act="nota-save" data-arg="${d}">Guardar nota</button></div></div>`;
   return h;
 }
@@ -720,8 +720,10 @@ function viewRegistro(){
 // ---------- órdenes por chat ----------
 const EJEMPLOS=['pon vacaciones a Robles del 3 al 16 de noviembre','cambia la guardia de Soler del 1 nov con la de Campos del 5 nov','pon a Vidal en lugar de Lara el 12/11','permiso a Cano el 20 de noviembre','quita las vacaciones a Robles'];
 function viewOrdenes(){
-  let h=`<section class="sec" style="padding-bottom:0"><h3>Órdenes</h3><p class="muted">Escribe lo que quieres hacer. La app te enseña cómo lo ha entendido y no cambia nada hasta que pulses Aplicar. Puedes poner varias órdenes, una por línea.</p></section><div class="chat">`;
-  if(!S.chat.length) h+=`<div class="msg app">Puedo poner o quitar vacaciones, bajas, permisos, cursos y presente/tiro; cambiar la guardia de una persona con la de otra; y poner a alguien en lugar de otro un día. Toca un ejemplo para probar.</div>`;
+  let h=`<section class="sec"><h3>Órdenes</h3><p class="muted">Escribe lo que quieres hacer. La app te enseña cómo lo ha entendido y no cambia nada hasta que pulses Aplicar. Puedes poner varias órdenes, una por línea.</p>
+  <textarea id="ord-in" placeholder="Ej.: pon vacaciones a Robles del 3 al 16 de noviembre" aria-label="Orden"></textarea>
+  <div class="row" style="margin-top:10px"><button class="btn pri" data-act="ord-send">Interpretar</button></div></section>`;
+  if(S.chat.length) h+=`<div class="chat">`;
   S.chat.forEach((m,i)=>{
     if(m.de==='yo'){ h+=`<div class="msg yo">${esc(m.texto)}</div>`; return; }
     const props=m.res.flatMap(r=>r.acciones);
@@ -735,9 +737,8 @@ function viewOrdenes(){
     }
     h+=`</div>`;
   });
-  h+=`</div><div class="composer"><textarea id="ord-in" placeholder="Ej.: pon vacaciones a Robles del 3 al 16 de noviembre" aria-label="Orden"></textarea>
-  <div class="row"><button class="btn pri" data-act="ord-send">Interpretar</button></div>
-  <div class="ejs">${EJEMPLOS.map((e,i)=>`<button class="ej" data-act="ord-ej" data-arg="${i}">${esc(e)}</button>`).join('')}</div></div>`;
+  if(S.chat.length) h+=`</div>`;
+  h+=`<section class="sec"><h3>Ejemplos</h3><p class="muted">Puedes poner o quitar vacaciones, bajas, permisos, cursos y presente o tiro, cambiar la guardia de dos personas y poner a alguien en lugar de otro. Toca uno para usarlo.</p><div class="ejs">${EJEMPLOS.map((e,i)=>`<button class="ej" data-act="ord-ej" data-arg="${i}">${esc(e)}</button>`).join('')}</div></section>`;
   return h;
 }
 function interprete(){ return crearInterprete({personas:S.data.personas,hoy:S.data.hoy,motor:S.motor,inc:S.data.inc.filter(i=>i.estado==='aprobada')}); }
@@ -747,16 +748,20 @@ function filaPersona(m,i,total,d){
   let h=`<li class="li">${i!=null?`<select class="pos-sel" data-id="${m.id}" aria-label="Puesto en el orden" title="Puesto: elige el número para moverlo ahí">${Array.from({length:total},(_,k)=>`<option value="${k+1}"${k===i?' selected':''}>${k+1}</option>`).join('')}</select>`:''}<div class="grow">`;
   if(S.renaming===m.id) h+=`<div class="row"><input id="rn-${m.id}" value="${esc(m.nombre)}" aria-label="Nombre" style="flex:1;min-width:140px"><button class="btn sm pri" data-act="ren-save" data-arg="${m.id}">Guardar</button><button class="btn sm ghost" data-act="ren-cancel">Cancelar</button></div>`;
   else h+=`<b>${esc(m.nombre)}</b>`;
-  h+=`<div class="small muted">${esProp?'Propietario':m.visor?'Solo ve el cuadrante':m.master?'Master':''}</div>`;
-  const pp=d.personas.find(x=>x.id===m.id)||{};
-  if(d.master) h+=`<div class="small contacto">${pp.telefono?`📞 <a href="tel:${esc(pp.telefono.replace(/[^\d+]/g,''))}">${esc(pp.telefono)}</a>`:'<span class="muted">Sin teléfono</span>'} · ${pp.email?`✉ <a href="mailto:${esc(pp.email)}">${esc(pp.email)}</a>`:'<span class="muted">sin correo</span>'}${op('integrantes')?` <button class="btn sm ghost" data-act="ct-ed" data-arg="${m.id}" style="padding:2px 8px">✎</button>`:''}</div>`;
+  const pp=d.personas.find(x=>x.id===m.id)||{}, rol=esProp?'Propietario':m.visor?'Solo ve el cuadrante':m.master?'Master':'', ab=S.filaAb===m.id;
+  if(rol) h+=`<div class="small rolp">${rol}</div>`;
+  if(d.master) h+=`<div class="small muted contacto">${pp.telefono?`<a href="tel:${esc(pp.telefono.replace(/[^\d+]/g,''))}">${esc(pp.telefono)}</a>`:''}${pp.email?`<a href="mailto:${esc(pp.email)}">${esc(pp.email)}</a>`:''}${pp.telefono||pp.email?'':'Sin contacto'}</div>`;
   if(S.ctEd===m.id) h+=`<div class="grid2" style="margin-top:6px"><label class="f" for="ct-t">Teléfono<input id="ct-t" type="tel" value="${esc(pp.telefono||'')}"></label><label class="f" for="ct-e">Correo<input id="ct-e" type="email" value="${esc(pp.email||'')}"></label></div><div class="row"><button class="btn sm pri" data-act="ct-save" data-arg="${m.id}">Guardar contacto</button><button class="btn sm ghost" data-act="ct-ed" data-arg="${m.id}">Cancelar</button></div>`;
   if(S.pinMostrado&&S.pinMostrado.id===m.id) h+=`<div class="row" style="margin-top:6px;align-items:center"><span class="small">Nuevo PIN:</span><span class="pinbox">${esc(S.pinMostrado.pin)}</span><button class="btn sm ghost" data-act="pin-hide">Hecho</button></div>`;
-  h+=`</div><div class="acts">`;
-  if(i!=null) h+=`<button class="btn sm" data-act="up" data-arg="${m.id}" aria-label="Subir"${i===0?' disabled':''}>▲</button><button class="btn sm" data-act="down" data-arg="${m.id}" aria-label="Bajar"${i===total-1?' disabled':''}>▼</button>`;
-  h+=`<button class="btn sm" data-act="ren" data-arg="${m.id}">Renombrar</button>`;
+  h+=`</div><button class="btn sm fila-b" data-act="fila" data-arg="${m.id}" aria-expanded="${ab}">${ab?'Cerrar':'Editar'}</button>`;
+  if(!ab) return h+`</li>`;
+  h+=`<div class="acts">`;
+  if(i!=null) h+=`<button class="btn sm" data-act="up" data-arg="${m.id}"${i===0?' disabled':''}>Subir</button><button class="btn sm" data-act="down" data-arg="${m.id}"${i===total-1?' disabled':''}>Bajar</button>`;
+  h+=`<button class="btn sm" data-act="ren" data-arg="${m.id}">Cambiar nombre</button>`;
+  if(op('integrantes')) h+=`<button class="btn sm" data-act="ct-ed" data-arg="${m.id}">Teléfono y correo</button>`;
   if(!esProp||prop) h+=`<button class="btn sm" data-act="reset-pin" data-arg="${m.id}">Nuevo PIN</button>`;
   if(prop&&!esProp&&!m.visor) h+=`<button class="btn sm" data-act="set-master" data-arg="${m.id}">${m.master?'Quitar Master':'Hacer Master'}</button>`;
+  if(prop&&m.master&&!esProp) h+=`<button class="btn sm" data-act="perm-ir" data-arg="${m.id}">Qué puede hacer</button>`;
   if(!esProp) h+=`<button class="btn sm danger" data-act="del" data-arg="${m.id}">${S.confirmDel===m.id?'¿Seguro?':'Eliminar'}</button>`;
   return h+`</div></li>`;
 }
@@ -770,14 +775,15 @@ function formIncEd(i){
   <label class="f" for="ie-n" style="grid-column:1/-1">Nota<input id="ie-n" value="${esc(i.nota||'')}"></label></div>
   <div class="row" style="margin-top:8px"><button class="btn pri" data-act="ie-save" data-arg="${i.id}">Guardar cambios</button><button class="btn ghost" data-act="ie-cancel">Cancelar</button></div></li>`;
 }
+const GRUPOS_OP={Cuadrante:['cambios','editar','coberturas','bloquear'],Personas:['aprobar','incidencias','actividades','integrantes'],Ajustes:['turnos','ajustes','nucleo'],Herramientas:['exportar','registro','ordenes']};
+const FUN_OP={editar:'edicion',coberturas:'coberturas',bloquear:'bloqueos',aprobar:'solicitudes',actividades:'actividades',exportar:'exportar',registro:'registro',ordenes:'ordenes'};
 function seccionMasters(d){
-  const ms=d.personas.filter(p=>p.master&&p.id!==d.config.propietario), O=d.opcionesMaster||{};
-  let h=`<section class="sec"><h3>Opciones de los Masters</h3><p class="muted">Activa o desactiva lo que puede hacer cada Master. Tú siempre las tienes todas.</p>`;
-  if(!ms.length) return h+`<p class="muted">No hay más Masters. Puedes nombrarlos en la lista de integrantes.</p></section>`;
-  h+=`<ul class="list">`+ms.map(p=>{ const q=p.quitados||[], n=Object.keys(O).length-q.filter(k=>O[k]).length, ab=S.permAbierto===p.id;
-    return `<li class="li" style="flex-wrap:wrap"><div class="grow"><b>${esc(p.nombre)}</b><div class="small muted">${n} de ${Object.keys(O).length} opciones activas</div></div><button class="btn sm" data-act="perm-ver" data-arg="${p.id}">${ab?'Cerrar':'Opciones'}</button>`+
-      (ab?`<div class="perm-l" style="flex-basis:100%">`+Object.entries(O).map(([k,t])=>`<label class="pm-f"><input type="checkbox" class="perm-c" data-act="perm-tog" data-arg="${p.id}|${k}"${q.includes(k)?'':' checked'}><span class="grow">${esc(t)}</span></label>`).join('')+`</div>`:'')+`</li>`; }).join('')+`</ul></section>`;
-  return h;
+  const ms=d.personas.filter(p=>p.master&&p.id!==d.config.propietario), O=d.opcionesMaster||{}, N=Object.keys(O).length;
+  let h=`<section class="sec" id="masters"><h3>Opciones de los Masters</h3><p class="muted">Elige qué puede hacer cada Master en «${esc(cu().nombre)}». Tú siempre lo tienes todo, y encender o apagar funciones es solo tuyo.</p>`;
+  if(!ms.length) return h+`<p class="muted">No hay Masters en este cuadrante. Puedes nombrarlos en Integrantes, con «Editar».</p></section>`;
+  return h+`<ul class="list">`+ms.map(p=>{ const q=p.quitados||[], n=N-q.filter(k=>O[k]).length, ab=S.permAbierto===p.id;
+    return `<li class="li"><div class="grow"><b>${esc(p.nombre)}</b><div class="small muted">${n===N?'Puede hacerlo todo':n?`${n} de ${N} opciones`:'Ninguna opción'}</div></div><button class="btn sm" data-act="perm-ver" data-arg="${p.id}" aria-expanded="${ab}">${ab?'Cerrar':'Elegir'}</button>`+
+      (ab?`<div class="perm-l"><div class="row"><button class="btn sm ghost" data-act="perm-todas" data-arg="${p.id}|1"${n===N?' disabled':''}>Activar todas</button><button class="btn sm ghost" data-act="perm-todas" data-arg="${p.id}|"${n?'':' disabled'}>Quitar todas</button></div>`+Object.entries(GRUPOS_OP).map(([g,l])=>`<p class="mhead">${g}</p>`+l.filter(k=>O[k]).map(k=>`<label class="sw-f"><span class="grow">${esc(O[k])}${FUN_OP[k]&&!fun(FUN_OP[k])?'<span class="small muted" style="display:block">Función apagada en este cuadrante</span>':''}</span><input type="checkbox" role="switch" class="perm-c" data-act="perm-tog" data-arg="${p.id}|${k}"${q.includes(k)?'':' checked'}></label>`).join('')).join('')+`</div>`:'')+`</li>`; }).join('')+`</ul></section>`;
 }
 // Bloqueo de meses
 function seccionBloqueos(d){
@@ -805,9 +811,8 @@ function seguro(nombre,f){ try{ return f(); }catch(err){ console.error(err); ret
 function viewGestion0(){
   const d=S.data, a=d.config.ancla, hoy=d.hoy, fuera=d.personas.filter(p=>p.orden==null);
   let h='';
-  if(op('ajustes')) h+=seguro('Funciones',()=>secFunciones(d))+seguro('Turnos',()=>secTurnos(d));
-  if(d.yo.propietario) h+=seguro('Autorizaciones',()=>secAccesos(d));
-  if(d.yo.propietario) h+=seguro('Opciones de los Masters',()=>seccionMasters(d));
+  if(d.yo.propietario) h+=seguro('Funciones',()=>secFunciones(d))+seguro('Opciones de los Masters',()=>seccionMasters(d))+seguro('Autorizaciones',()=>secAccesos(d));
+  if(op('turnos')) h+=seguro('Turnos',()=>secTurnos(d));
   if(op('integrantes')) h+=seguro('Integrantes',()=>{ let h='';
   h+=`<section class="sec"><h3>Integrantes · ${S.orden.length}</h3><p class="muted">El orden de la lista es el orden de rotación. Cada persona entra con su PIN; con «Nuevo PIN» generas uno y se lo das.${d.yo.propietario?' Solo tú decides quién es Master.':''}</p>
   <div class="grid2" style="margin-bottom:8px"><label class="f" for="add-m">Nueva persona<input id="add-m" placeholder="Empleo y apellidos" autocomplete="off"></label><label class="f" for="add-c">Dónde<select id="add-c"><option value="1">En el cuadrante</option><option value="0">Fuera del cuadrante (solo Master)</option><option value="visor">Visor (solo ve el cuadrante)</option></select></label></div>
@@ -834,7 +839,7 @@ function viewGestion0(){
   h+=`<ul class="list" style="margin-top:10px">`+(incs.length?incs.map(i=>`<li class="li"><div class="grow"><b>${esc(nombre(i.miembroId))}</b> · ${esc(nomInc(i))}<div class="small muted">${i.hasta&&i.hasta!==i.desde?`${fmt(i.desde)} – ${fmt(i.hasta)}`:fmtLong(i.desde)}${i.nota?' · '+esc(i.nota):''}</div></div><button class="btn sm" data-act="inc-ed" data-arg="${i.id}">Editar</button><button class="btn sm danger" data-act="inc-del" data-arg="${i.id}">Quitar</button></li>${S.incEd===i.id?formIncEd(i):''}`).join(''):`<li class="li muted">No hay incidencias ${S.showPast?'':'en curso ni futuras'}.</li>`)+`</ul>
   <button class="btn sm ghost" data-act="past">${S.showPast?'Ocultar pasadas':'Ver también las pasadas'}</button></section>`;
   return h; });
-  if(op('incidencias')&&fun('actividades')) h+=seguro('Actividades',()=>secActividades(d));
+  if(op('actividades')&&fun('actividades')) h+=seguro('Actividades',()=>secActividades(d));
   if(op('incidencias')&&fun('presentes')) h+=seguro('Presente / tiro a varios',()=>seccionPresentes(hoy));
   if(op('bloquear')) h+=seguro('Bloquear meses',()=>seccionBloqueos(d));
   if(op('ajustes')) h+=seguro('Inicio, Navidad y festivos',()=>{ let h='';
@@ -854,9 +859,9 @@ function viewGestion0(){
     <div class="row"><label class="f grow" for="nv-${yy}">Primer día de la semana de Nochebuena<input type="date" id="nv-${yy}" value="${s}"></label><button class="btn" data-act="nv-save" data-arg="${yy}">Guardar</button>${custom?`<button class="btn ghost" data-act="nv-reset" data-arg="${yy}">Automático</button>`:''}</div></div>`;
   }
   h+=`</section>`; }
-  h+=seccionNucleo(d);
   h+=seccionFestivos(d);
   return h; });
+  if(op('nucleo')) h+=seguro('Núcleo de reacción',()=>seccionNucleo(d));
   const all=swaps().filter(s=>maxS(s.fecha,s.vuelta||'')>=D.add(hoy,-1));
   if(op('cambios')) h+=`<section class="sec"><h3>Cambios de guardia en vigor</h3>`+(all.length?`<ul class="list">`+all.map(s=>`<li class="li"><div class="grow">${swapText(s,null)}<div class="small muted">${estadoCambio(s)}</div></div>${pdfBtn(s)}<button class="btn sm danger" data-act="sw-del" data-arg="${s.id}">Anular</button></li>`).join('')+`</ul>`:`<p class="muted">No hay cambios en vigor.</p>`)+`</section>`;
   if(op('exportar')) h+=`<section class="sec"><h3>Exportar a hoja de cálculo</h3><p class="muted">Una fila por integrante y una columna por día. Guardias en naranja, vacaciones en verde y permisos, bajas y cursos en morado. Se descarga en Excel, con las notas de cambio en cada celda.</p>
@@ -866,7 +871,7 @@ function viewGestion0(){
 // ---------- gestión: funciones, turnos, accesos y actividades ----------
 function viewGestionTab(){ const l=[['gestion','Gestión',S.sub==='gestion']]; if(op('registro')) l.push(['registro','Registro'+(noLeidos()?` (${noLeidos()})`:''),S.sub==='registro']); if(op('ordenes')) l.push(['ordenes','Órdenes',S.sub==='ordenes']); if(!l.some(x=>x[0]===S.sub)){ S.sub='gestion'; l[0][2]=true; }
   return (l.length>1?seg('sub',l):'')+chips()+(S.sub==='registro'?viewRegistro():S.sub==='ordenes'?viewOrdenes():viewGestion0()); }
-function secFunciones(d){ const F=E.funciones, g=[...new Set(Object.values(F).map(f=>f.g))]; return `<section class="sec"><h3>Funciones</h3><p class="muted">Enciende o apaga lo que quieras en «${esc(cu().nombre)}». Lo apagado desaparece para todos, pero no se borra nada.</p>${g.map(x=>`<p class="mhead">${x}</p>`+Object.entries(F).filter(e=>e[1].g===x).map(([k,f])=>`<label class="sw-f"><span class="grow">${esc(f.n)}</span><input type="checkbox" role="switch" class="fn-c" data-k="${k}"${d.funciones[k]!==false?' checked':''}></label>`).join('')).join('')}</section>`; }
+function secFunciones(d){ const F=E.funciones, g=[...new Set(Object.values(F).map(f=>f.g))]; return `<section class="sec"><h3>Funciones</h3><p class="muted">Enciende o apaga lo que quieras en «${esc(cu().nombre)}». Lo apagado desaparece para todos, pero no se borra nada. Solo tú ves esta parte.</p>${g.map(x=>`<p class="mhead">${x}</p>`+Object.entries(F).filter(e=>e[1].g===x).map(([k,f])=>`<label class="sw-f"><span class="grow">${esc(f.n)}</span><input type="checkbox" role="switch" class="fn-c" data-k="${k}"${d.funciones[k]!==false?' checked':''}></label>`).join('')).join('')}</section>`; }
 const optH=v=>[24,12,8].map(h=>`<option value="${h}"${h===v?' selected':''}>${h} horas</option>`).join(''), optD=v=>[0,8,12,16,24,48].map(h=>`<option value="${h}"${h===v?' selected':''}>${h?h+' horas':'Sin mínimo'}</option>`).join('');
 function secTurnos(d){ const hoy=d.hoy, l=d.config.sistemas||[], a=S.motor.sistemaDe(hoy), b=S.br&&S.br.q===S.q?S.br:S.br={q:S.q,horas:a.horas,porTurno:a.porTurno,descanso:a.descanso,inicio:a.inicio,desde:D.add(hoy.slice(0,8)+'01',62).slice(0,8)+'01',div:false,nombre:'',ids:[],sim:null};
   let h=`<section class="sec"><h3>Turnos</h3><p class="muted">Ahora: turnos de ${a.horas} h, ${a.porTurno} por turno, entrada a las ${a.inicio}. Prueba un cambio, compáralo y publícalo si te convence. Nadie lo ve hasta que lo publiques y los días anteriores no cambian.</p>`;
@@ -944,7 +949,10 @@ const ACT={
   async 'mes-desbloquear'(m){ if(S.confirmBq!==m){ S.confirmBq=m; toast('Pulsa otra vez «Desbloquear» para confirmar. Ese mes se volverá a calcular con la lista actual.'); return; } S.confirmBq=null; try{ await mutar('desbloquearMes',{mes:m},'Mes desbloqueado.'); }catch(e){} },
   'perm-ver'(id){ S.permAbierto=S.permAbierto===id?null:id; rerender(); },
   async 'perm-tog'(arg){ const [id,k]=arg.split('|'); const p=S.byId[id]; const q=new Set(p.quitados||[]); if(q.has(k)) q.delete(k); else q.add(k);
-    try{ await mutar('setPermisos',{id,quitados:[...q]},'Opciones guardadas.'); }catch(e){} },
+    try{ await mutar('setPermisos',{id,quitados:[...q]},'Opciones guardadas.'); }catch(e){ rerender(); } },
+  async 'perm-todas'(arg){ const [id,on]=arg.split('|'); try{ await mutar('setPermisos',{id,quitados:on?[]:Object.keys(S.data.opcionesMaster)},'Opciones guardadas.'); }catch(e){} },
+  'perm-ir'(id){ S.permAbierto=id; S.abiertas.add('Opciones de los Masters'); rerender(); const m=$('#masters'); if(m) m.scrollIntoView({block:'start'}); },
+  fila(id){ S.filaAb=S.filaAb===id?null:id; S.renaming=S.ctEd=null; rerender(); },
   async 'nu-save'(){ const desde=val('nu-d'), hasta=val('nu-h'); if(!desde||!hasta) return toast('Pon las dos fechas.'); try{ await mutar('setConfig',{nucleo:{desde,hasta,activo:true}},'Núcleo de reacción guardado.'); }catch(e){} },
   async 'nu-off'(){ const n=S.data.config.nucleo; try{ await mutar('setConfig',{nucleo:{desde:n.desde,hasta:n.hasta,activo:false}},'Núcleo de reacción desactivado.'); }catch(e){} },
   async 'fest-add'(){ const v=val('fest-d'); if(!v) return toast('Elige una fecha.'); const l=[...new Set([...(S.data.config.festivos||[]),v])].sort(); try{ await mutar('setConfig',{festivos:l},'Festivo añadido.'); }catch(e){} },
@@ -992,11 +1000,11 @@ const ACT={
   fs(){ S.fs=!S.fs; document.body.classList.toggle('fs',S.fs); if(S.fs){ try{ const r=document.documentElement; (r.requestFullscreen||r.webkitRequestFullscreen||function(){}).call(r); }catch(e){} } else { try{ if(document.fullscreenElement) document.exitFullscreen(); }catch(e){} } rerender(); window.scrollTo(0,0); },
   nota(t){ notaFlotante(t); },
   vista(v){ S.vista=['mes','equipo'].includes(v)?v:'dias'; ls.set('vista',S.vista); if(S.vista==='dias') S.scrollToday=S.month===S.data.hoy.slice(0,7); rerender(); },
-  'ord-ej'(i){ const t=$('#ord-in'); if(t){ t.value=EJEMPLOS[+i]; t.focus(); } },
+  'ord-ej'(i){ const t=$('#ord-in'); if(t){ t.value=EJEMPLOS[+i]; t.focus(); t.scrollIntoView({block:'center'}); } },
   'ord-send'(){ const t=val('ord-in').trim(); if(!t) return toast('Escribe una orden.');
     const res=interprete()(t); S.chat.forEach(m=>{ if(m.estado==='pendiente') m.estado='cancelado'; });
     S.chat.push({de:'yo',texto:t}); S.chat.push({de:'app',res,estado:res.some(r=>r.acciones.length)?'pendiente':'info'});
-    S.clear.add('ord-in'); rerender(); setTimeout(()=>window.scrollTo(0,document.body.scrollHeight),60); },
+    S.clear.add('ord-in'); rerender(); setTimeout(()=>{ const m=document.querySelectorAll('.msg.yo'), u=m[m.length-1]; if(u) window.scrollTo({top:u.getBoundingClientRect().top+scrollY-24}); },60); },
   'ord-no'(i){ const m=S.chat[+i]; if(m) m.estado='cancelado'; rerender(); },
   async 'ord-ok'(i){
     const m=S.chat[+i]; if(!m||m.estado!=='pendiente') return; m.estado='aplicando'; m.resultado=[]; rerender();
