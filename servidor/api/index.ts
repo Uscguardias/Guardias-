@@ -61,6 +61,7 @@ const PRI: Record<string, (P: F, yo: F, token: string) => Promise<unknown>> = {
   },
   // Deshace el periodo de prueba: solo el propietario, con su PIN y una única vez (lo comprueba la base de datos)
   async volverPartida(P, yo, token) { resp(await rpc("app_restaurar", { p_token: token, p_pin: String(P.pin || "") })); return { estado: await todo(yo, await rpc("app_datos", { p_unidad: yo.unidad_id })) }; },
+  async aviso(P, yo) { if (!["leer", "borrar"].includes(P.que)) throw new Aviso("Acción no válida."); return { avisos: await rpc("app_aviso", { p_persona: yo.id, p_que: P.que, p_id: String(P.id || ""), p_todos: P.todos === true }) }; },
   async avisosLeidos(_P, yo) { await rpc("app_avisos_leidos", { p_persona: yo.id }); return {}; },
   async enlaceCalendario(P, yo) { return { token: await rpc("app_cal", { p_persona: yo.id, p_nuevo: !!P.nuevo }) }; },
   async disponibles(P, yo) { const d = await rpc("app_datos", { p_unidad: yo.unidad_id }); return regla(() => disponibles(d, yo.id, P.cuadrante, P, ahora())); },

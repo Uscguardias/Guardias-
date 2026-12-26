@@ -250,3 +250,4 @@ details.nav summary{display:flex;align-items:baseline;gap:10px;cursor:pointer;li
 :root{--nub:light-dark(#e6eefb,#1f3149);--nut:light-dark(#1d4f91,#a9c8f5)}
 /* Mac y iPad ancho: el menú va a la izquierda, sin los ajustes de la barra flotante del iPhone */
 @media(min-width:1000px){:root[data-so] nav{left:auto;right:auto;bottom:auto;inset-inline:auto;margin:0;border-radius:0}}
+.avs-b{margin:0 0 6px!important}.avs .li{flex-wrap:nowrap;align-items:flex-start}.avs .li>.grow{min-width:0;overflow-wrap:anywhere}
