@@ -1,0 +1,2 @@
+-- Aplicada en Supabase como «funciones_completas»: versión de la unidad, contacto visible, avisos, funciones activables,
+-- lectura coherente (app_datos) y guardado de una sola vez (app_aplicar). El texto íntegro está en el historial de migraciones del proyecto.

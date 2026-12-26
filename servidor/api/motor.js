@@ -388,7 +388,7 @@ function crearMotor(st){
     const fm=res.finMes&&res.finMes[mes];
     return {dias:dias,sig:fm?fm.sig:[],grupos:fm?fm.grupos:null};
   }
-  return {sistemaDe:sistemaDe,ocupacion:ocupacion,faltaDescanso:faltaDescanso,D:D,fotoMes:fotoMes,sched:sched,finalOf:finalOf,dia:dia,unavail:unavail,xmasStart:xmasStart,xmasInfo:xmasInfo,notasCambio:notasCambio,seguida:seguida,conflictoPresente:conflictoPresente,imagOf:imagOf,nucleoOf:nucleoOf,motivoNoNucleo:motivoNoNucleo,problemasNucleo:problemasNucleo,nucleoCalculado:nucleoCalculado,motivoNoImag:motivoNoImag,problemasImag:problemasImag,ordenDe:ordenDe};
+  return {tramoH:tramoH,sistemaDe:sistemaDe,ocupacion:ocupacion,faltaDescanso:faltaDescanso,D:D,fotoMes:fotoMes,sched:sched,finalOf:finalOf,dia:dia,unavail:unavail,xmasStart:xmasStart,xmasInfo:xmasInfo,notasCambio:notasCambio,seguida:seguida,conflictoPresente:conflictoPresente,imagOf:imagOf,nucleoOf:nucleoOf,motivoNoNucleo:motivoNoNucleo,problemasNucleo:problemasNucleo,nucleoCalculado:nucleoCalculado,motivoNoImag:motivoNoImag,problemasImag:problemasImag,ordenDe:ordenDe};
 }
 // Divide un cuadrante en dos a partir de un día. idsB: quiénes pasan al segundo. La rotación de cada parte sigue por quien tocaba.
 function dividirCuadrante(st,desde,idsB,sisA,sisB){
@@ -402,4 +402,4 @@ function dividirCuadrante(st,desde,idsB,sisA,sisB){
 }
 
 
-export {crearMotor,normSistema,etiquetaInc,diasHabiles};
+export {crearMotor,normSistema,etiquetaInc,diasHabiles,motorCon,problemasImagNuevos,problemaImagCambio,problemasNucleoNuevos,errorCambioNucleo,errorCambioImag,dividirCuadrante,PERMISOS};
