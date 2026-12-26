@@ -27,7 +27,7 @@ async function notificar(l: { id: string; cat?: string; m: F }[]) {
   await Promise.all(l.flatMap((x) => sus.filter((s) => s.persona_id === x.id && !(x.cat && s.prefs?.[x.cat] === false)).map(async (s) => { const e = await enviar(k, s as any, x.m); est.push(e); if (e >= 200 && e < 300) ok++; else if (e === 404 || e === 410) await rpc("app_push_baja", { p_endpoint: s.endpoint, p_persona: null }); else console.error("push", e, new URL(s.endpoint).hostname); })));
   return { ok, total: est.length, estados: est };
 }
-const todo = async (yo: F, datos: F) => ({ ...regla(() => construir(datos, yo.id, ahora())), ...(await rpc("app_mio", { p_persona: yo.id })), push: { clave: (await clavePush()).pub, prefs: datos.personas.find((p: F) => p.id === yo.id)?.push || {} } });
+const todo = async (yo: F, datos: F) => ({ ...regla(() => construir(datos, yo.id, ahora())), ...(await rpc("app_mio", { p_persona: yo.id })), push: { clave: (await clavePush()).pub, prefs: datos.personas.find((p: F) => p.id === yo.id)?.push || {} }, ...(yo.propietario ? { partida: await rpc("app_partida", { p_unidad: yo.unidad_id }) } : {}) });
 const PUB: Record<string, (P: F, req: Request) => Promise<unknown>> = {
   async nombres(P, req) { return resp(await rpc("app_nombres", { p_codigo: String(P.codigo || ""), p_ip: ip(req) })); },
   async login(P, req) { return resp(await rpc("app_login", { p_codigo: String(P.codigo || ""), p_persona: String(P.id || ""), p_pin: String(P.pin || ""), p_ip: ip(req) })); },
@@ -59,6 +59,8 @@ const PRI: Record<string, (P: F, yo: F, token: string) => Promise<unknown>> = {
     despues(new Promise((z) => setTimeout(z, 10000)).then(() => notificar([{ id: yo.id, m: { ir: "avisosmios", t: "Notificación de prueba", c: "Si lees esto con el móvil bloqueado, funciona." } }])));
     return {};
   },
+  // Deshace el periodo de prueba: solo el propietario, con su PIN y una única vez (lo comprueba la base de datos)
+  async volverPartida(P, yo, token) { resp(await rpc("app_restaurar", { p_token: token, p_pin: String(P.pin || "") })); return { estado: await todo(yo, await rpc("app_datos", { p_unidad: yo.unidad_id })) }; },
   async avisosLeidos(_P, yo) { await rpc("app_avisos_leidos", { p_persona: yo.id }); return {}; },
   async enlaceCalendario(P, yo) { return { token: await rpc("app_cal", { p_persona: yo.id, p_nuevo: !!P.nuevo }) }; },
   async disponibles(P, yo) { const d = await rpc("app_datos", { p_unidad: yo.unidad_id }); return regla(() => disponibles(d, yo.id, P.cuadrante, P, ahora())); },
