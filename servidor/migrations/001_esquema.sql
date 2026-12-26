@@ -1,0 +1,56 @@
+create extension if not exists pgcrypto with schema extensions;
+create table unidades(id text primary key, nombre text not null, codigo_hash text not null);
+create table secciones(id text primary key, unidad_id text not null references unidades, nombre text not null);
+create table personas(id text primary key, unidad_id text not null references unidades, nombre text not null, email text, telefono text, pin_hash text, propietario boolean not null default false, activo boolean not null default true, creado timestamptz not null default now());
+create table cuadrantes(id text primary key, seccion_id text not null references secciones, nombre text not null, prioridad int not null default 100, ancla_fecha date not null, ancla_persona text references personas, navidad jsonb not null default '{}', nucleo jsonb, nucleo_fijo jsonb);
+create table cuadrante_miembros(cuadrante_id text references cuadrantes on delete cascade, persona_id text references personas, orden int not null, primary key(cuadrante_id,persona_id));
+create table orden_historico(cuadrante_id text references cuadrantes on delete cascade, hasta date, orden text[] not null, autor text, fecha timestamptz not null default now(), primary key(cuadrante_id,hasta));
+create table sistemas(cuadrante_id text references cuadrantes on delete cascade, desde date, horas int not null check(horas in(8,12,24)), inicio time not null default '08:00', por_turno int not null check(por_turno between 1 and 20), descanso int not null default 0 check(descanso between 0 and 96), imaginaria boolean not null default true, navidad boolean not null default true, primary key(cuadrante_id,desde));
+create table permisos(persona_id text references personas on delete cascade, cuadrante_id text references cuadrantes on delete cascade, nivel text not null check(nivel in('ver','editar')), quitadas text[] not null default '{}', primary key(persona_id,cuadrante_id));
+create table incidencias(id text primary key, unidad_id text not null references unidades, persona_id text not null references personas, tipo text not null check(tipo in('vacaciones','baja','permiso','presente')), subtipo text not null default '', desde date not null, hasta date not null, nota text not null default '', estado text not null default 'aprobada' check(estado in('pendiente','aprobada','rechazada','cancelada')), creado timestamptz not null default now(), autor text, resuelto_por text, resuelto_en timestamptz, check(hasta>=desde));
+create table ediciones(cuadrante_id text references cuadrantes on delete cascade, fecha date, miembros text[] not null, motivo text not null, autor text, editado_en timestamptz not null default now(), primary key(cuadrante_id,fecha));
+create table cambios(id text primary key, cuadrante_id text not null references cuadrantes on delete cascade, tipo text not null default 'guardia' check(tipo in('guardia','imaginaria','nucleo')), fecha date not null, de_persona text not null references personas, a_persona text not null references personas, vuelta date, creado timestamptz not null default now(), autor text, estado text not null default 'pendiente', firmado_en timestamptz, anulado boolean not null default false, anulado_en timestamptz, anulado_por text, espera jsonb, enlace text, grupo text);
+create table firmas(cambio_id text references cambios on delete cascade, rol text check(rol in('de','a')), firma text not null, fecha timestamptz not null default now(), primary key(cambio_id,rol));
+create table coberturas(id text primary key, cuadrante_id text not null references cuadrantes on delete cascade, fecha date not null, ausente text not null references personas, cubre text not null references personas, motivo text not null, autor text, creado timestamptz not null default now());
+create table bloqueos(cuadrante_id text references cuadrantes on delete cascade, mes text check(mes ~ '^\d{4}-\d{2}$'), datos jsonb not null, autor text, fecha timestamptz not null default now(), primary key(cuadrante_id,mes));
+create table sorteos(cuadrante_id text references cuadrantes on delete cascade, fecha date, orden text[] not null, autor text, creado timestamptz not null default now(), primary key(cuadrante_id,fecha));
+create table actividades(id text primary key, seccion_id text not null references secciones on delete cascade, tipo text not null, fecha date not null, desde time not null, hasta time not null, nota text not null default '', autor text, creado timestamptz not null default now(), check(hasta>desde));
+create table actividad_personas(actividad_id text references actividades on delete cascade, persona_id text references personas, primary key(actividad_id,persona_id));
+create table notas(persona_id text references personas on delete cascade, fecha date, texto text not null, primary key(persona_id,fecha));
+create table registro(id bigint generated always as identity primary key, unidad_id text not null references unidades, cuadrante_id text, fecha timestamptz not null default now(), autor text, tipo text not null, texto text not null, dia date, ref text);
+create table sesiones(token_hash text primary key, persona_id text not null references personas on delete cascade, creada timestamptz not null default now(), caduca timestamptz not null default now()+interval '180 days');
+create table intentos(clave text primary key, n int not null default 0, desde timestamptz not null default now());
+create index on secciones(unidad_id); create index on personas(unidad_id); create index on cuadrantes(seccion_id); create index on cuadrante_miembros(persona_id); create index on incidencias(unidad_id,desde); create index on cambios(cuadrante_id,fecha); create index on actividades(seccion_id,fecha); create index on sesiones(persona_id); create index on registro(unidad_id,fecha desc);
+-- Todo cerrado: solo el servidor (service_role) puede leer o escribir
+do $$ declare t text; begin for t in select tablename from pg_tables where schemaname='public' loop
+ execute format('alter table public.%I enable row level security',t); execute format('revoke all on public.%I from anon, authenticated',t); execute format('grant select,insert,update,delete on public.%I to service_role',t); end loop; end $$;
+grant usage on all sequences in schema public to service_role;
+
+create function app_hash(t text) returns text language sql immutable set search_path='' as $$ select encode(extensions.digest(t,'sha256'),'hex') $$;
+-- true si esa clave ha fallado demasiadas veces en los últimos 15 minutos
+create function app_bloqueada(k text, maximo int) returns boolean language sql stable set search_path='' as $$ select exists(select 1 from public.intentos where clave=k and n>=maximo and desde>now()-interval '15 minutes') $$;
+create function app_fallo(k text) returns void language sql set search_path='' as $$ insert into public.intentos as i values(k,1,now()) on conflict(clave) do update set n=case when i.desde<now()-interval '15 minutes' then 1 else i.n+1 end, desde=case when i.desde<now()-interval '15 minutes' then now() else i.desde end $$;
+create function app_unidad(p_codigo text, p_ip text) returns text language plpgsql set search_path='' as $$ declare u text; begin
+ perform pg_advisory_xact_lock(hashtext('ip'||p_ip)); if public.app_bloqueada('ip:'||p_ip,20) then return '!'; end if;
+ select id into u from public.unidades where codigo_hash=public.app_hash(upper(trim(p_codigo))); if u is null then perform public.app_fallo('ip:'||p_ip); end if; return u; end $$;
+create function app_nombres(p_codigo text, p_ip text) returns jsonb language plpgsql set search_path='' as $$ declare u text:=public.app_unidad(p_codigo,p_ip); begin
+ if u='!' then return '{"error":"Demasiados intentos. Espera 15 minutos.","estado":429}'; elsif u is null then return '{"error":"Ese código de unidad no es correcto.","estado":403}'; end if;
+ return jsonb_build_object('personas',(select coalesce(jsonb_agg(jsonb_build_object('id',id,'nombre',nombre) order by nombre),'[]') from public.personas where unidad_id=u and activo)); end $$;
+create function app_login(p_codigo text, p_persona text, p_pin text, p_ip text) returns jsonb language plpgsql set search_path='' as $$ declare u text:=public.app_unidad(p_codigo,p_ip); h text; t text; begin
+ if u='!' then return '{"error":"Demasiados intentos. Espera 15 minutos.","estado":429}'; elsif u is null then return '{"error":"Ese código de unidad no es correcto.","estado":403}'; end if;
+ select pin_hash into h from public.personas where id=p_persona and unidad_id=u and activo for update;
+ if public.app_bloqueada('pin:'||p_persona,5) then return '{"error":"Demasiados intentos con este PIN. Espera 15 minutos.","estado":429}'; end if;
+ if h is null or extensions.crypt(p_pin,h)<>h then if h is not null then perform public.app_fallo('pin:'||p_persona); end if; perform public.app_fallo('ip:'||p_ip); return '{"error":"PIN incorrecto.","estado":403}'; end if;
+ delete from public.intentos where clave='pin:'||p_persona; delete from public.sesiones where caduca<now(); t:=encode(extensions.gen_random_bytes(32),'hex');
+ insert into public.sesiones(token_hash,persona_id) values(public.app_hash(t),p_persona); return jsonb_build_object('token',t); end $$;
+create function app_sesion(p_token text) returns jsonb language sql stable set search_path='' as $$ select jsonb_build_object('id',p.id,'nombre',p.nombre,'unidad_id',p.unidad_id,'propietario',p.propietario) from public.sesiones s join public.personas p on p.id=s.persona_id where s.token_hash=public.app_hash(p_token) and s.caduca>now() and p.activo $$;
+create function app_salir(p_token text) returns void language sql set search_path='' as $$ delete from public.sesiones where token_hash=public.app_hash(p_token) $$;
+create function app_cambiar_pin(p_token text, p_actual text, p_nuevo text) returns jsonb language plpgsql set search_path='' as $$ declare pid text; h text; begin
+ select p.id,p.pin_hash into pid,h from public.sesiones s join public.personas p on p.id=s.persona_id where s.token_hash=public.app_hash(p_token) and s.caduca>now() and p.activo for update of p;
+ if pid is null then return '{"error":"Tu sesión ha caducado.","estado":401}'; end if; if public.app_bloqueada('pin:'||pid,5) then return '{"error":"Demasiados intentos. Espera 15 minutos.","estado":429}'; end if;
+ if extensions.crypt(p_actual,h)<>h then perform public.app_fallo('pin:'||pid); return '{"error":"El PIN actual no es correcto.","estado":403}'; end if;
+ if p_nuevo !~ '^\d{6}$' then return '{"error":"El PIN nuevo debe tener 6 cifras."}'; end if;
+ if p_nuevo ~ '^(\d)\1{5}$' or position(p_nuevo in '01234567890')>0 or position(p_nuevo in '09876543210')>0 then return '{"error":"Ese PIN es demasiado fácil. Elige otro."}'; end if;
+ update public.personas set pin_hash=extensions.crypt(p_nuevo,extensions.gen_salt('bf',10)) where id=pid; delete from public.sesiones where persona_id=pid and token_hash<>public.app_hash(p_token); return '{}'; end $$;
+do $$ declare f text; begin for f in select p.oid::regprocedure::text from pg_proc p where p.pronamespace='public'::regnamespace and p.proname like 'app\_%' loop
+ execute 'revoke all on function '||f||' from public, anon, authenticated'; execute 'grant execute on function '||f||' to service_role'; end loop; end $$;
