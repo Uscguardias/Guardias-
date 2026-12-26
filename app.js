@@ -118,7 +118,7 @@ function crearInterprete(ctx){
       if(tipo==='presente'){
         const gente=ps.map(x=>una(x)); const vistos={}; const lista=gente.filter(x=>vistos[x.id]?false:(vistos[x.id]=true));
         lista.forEach(x=>{ if(x.orden==null) throw new Error(x.nombre+' no está en el cuadrante.'); });
-        if(!fechas.length) throw new Error('Falta la fecha. Por ejemplo: «presente a Ruiz y Mesa el 20/11».');
+        if(!fechas.length) throw new Error('Falta la fecha. Por ejemplo: «presente a Robles y Soler el 20/11».');
         if(fechas.length>2) throw new Error('Para un presente / tiro indica un día o un rango (del … al …).');
         let [de,ha]=fechas.length===2?fechas:[fechas[0],fechas[0]];
         if(ha<de) throw new Error('La fecha final es anterior a la inicial.');
@@ -157,7 +157,7 @@ function crearInterprete(ctx){
         if(enDia(y.id,d)) throw new Error(`Los dos están ya de guardia el ${fmt(d)}.`);
         return [{accion:'cambioMaster',payload:{de:x.id,a:y.id,fecha:d,vuelta:null},desc:`${y.nombre} hace la guardia del ${fmtL(d)} en lugar de ${x.nombre}, sin devolución.`}];
       }
-      throw new Error('Indica el día de cada guardia. Por ejemplo: «cambia la guardia de Aguado del 1 nov con la de Mendoza del 5 nov».');
+      throw new Error('Indica el día de cada guardia. Por ejemplo: «cambia la guardia de Soler del 1 nov con la de Campos del 5 nov».');
     }
     if(esSust){
       if(ps.length!==2) throw new Error('Para una sustitución necesito dos personas: quién entra y a quién sustituye.');
@@ -596,7 +596,7 @@ function viewSheet(d){
     <label class="f" for="cob-m" style="grid-column:1/-1">Motivo de la ausencia<input id="cob-m" maxlength="300" placeholder="Ej.: baja médica, urgencia familiar…"></label></div>
     <div class="row"><button class="btn pri" data-act="cob-add" data-arg="${d}">Registrar cobertura</button></div></div>`;
     if(fun('edicion')) h+=`<div class="block"><h4>Editar este día</h4><div class="grid2">`+x.base.map((_,i)=>{ const cur=(S.data.ed[d]?(S.data.ed[d].miembros||[])[i]:x.base[i])||''; return `<label class="f" for="ed-${i}">Puesto ${i+1}<select id="ed-${i}"><option value="">Por cubrir</option>${opciones(d,cur)}</select></label>`; }).join('')+`</div>
-    <label class="f" for="ed-mot" style="margin-top:8px">Motivo del cambio y por qué (obligatorio)<textarea id="ed-mot" rows="2" maxlength="300" placeholder="Ej.: entra Pérez porque Ruiz tiene juicio ese día">${esc(x.edicion&&x.edicion.motivo||'')}</textarea></label>
+    <label class="f" for="ed-mot" style="margin-top:8px">Motivo del cambio y por qué (obligatorio)<textarea id="ed-mot" rows="2" maxlength="300" placeholder="Ej.: entra Soler porque Robles tiene juicio ese día">${esc(x.edicion&&x.edicion.motivo||'')}</textarea></label>
     <p class="small muted">El motivo queda como nota en el cuadrante y en el Excel, y se avisa a quien entra o sale. Los cambios de guardia de los integrantes se aplican encima de esta edición.</p>
     <div class="row"><button class="btn pri" data-act="ed-save" data-arg="${d}">Guardar día</button>${x.editado?`<button class="btn" data-act="ed-reset" data-arg="${d}">Volver al automático</button>`:''}</div></div>`;
   }
@@ -718,7 +718,7 @@ function viewRegistro(){
   return h+`<ul class="list">`+ev.map(e=>{ const dt=new Date(e.t), nuevo=e.t>vis&&e.autor!==yoId(); return `<li class="li${nuevo?' nuevo':''}"><div class="grow"><span class="eyebrow" style="display:block;margin:0 0 4px">${esc(e.tipo)}${nuevo?' · nuevo':''}</span>${esc(e.texto)}<div class="small muted">${dt.toLocaleDateString('es-ES',{day:'numeric',month:'short',year:'numeric'})} · ${dt.toLocaleTimeString('es-ES',{hour:'2-digit',minute:'2-digit'})}</div></div>${e.ref&&conPdf.has(e.ref)&&e.tipo==='Cambio firmado'?pdfBtn(conPdf.get(e.ref)):''}${e.dia?`<button class="btn sm ghost" data-act="open" data-arg="${e.dia}">Ver día</button>`:''}</li>`; }).join('')+`</ul></section>`;
 }
 // ---------- órdenes por chat ----------
-const EJEMPLOS=['pon vacaciones a Varela del 3 al 16 de noviembre','cambia la guardia de Aguado del 1 nov con la de Mendoza del 5 nov','pon a Luna en lugar de Puertas el 12/11','permiso a Hita el 20 de noviembre','quita las vacaciones a Varela'];
+const EJEMPLOS=['pon vacaciones a Robles del 3 al 16 de noviembre','cambia la guardia de Soler del 1 nov con la de Campos del 5 nov','pon a Vidal en lugar de Lara el 12/11','permiso a Moya el 20 de noviembre','quita las vacaciones a Robles'];
 function viewOrdenes(){
   let h=`<section class="sec" style="padding-bottom:0"><h3>Órdenes</h3><p class="muted">Escribe lo que quieres hacer. La app te enseña cómo lo ha entendido y no cambia nada hasta que pulses Aplicar. Puedes poner varias órdenes, una por línea.</p></section><div class="chat">`;
   if(!S.chat.length) h+=`<div class="msg app">Puedo poner o quitar vacaciones, bajas, permisos, cursos y presente/tiro; cambiar la guardia de una persona con la de otra; y poner a alguien en lugar de otro un día. Toca un ejemplo para probar.</div>`;
@@ -735,7 +735,7 @@ function viewOrdenes(){
     }
     h+=`</div>`;
   });
-  h+=`</div><div class="composer"><textarea id="ord-in" placeholder="Ej.: pon vacaciones a Varela del 3 al 16 de noviembre" aria-label="Orden"></textarea>
+  h+=`</div><div class="composer"><textarea id="ord-in" placeholder="Ej.: pon vacaciones a Robles del 3 al 16 de noviembre" aria-label="Orden"></textarea>
   <div class="row"><button class="btn pri" data-act="ord-send">Interpretar</button></div>
   <div class="ejs">${EJEMPLOS.map((e,i)=>`<button class="ej" data-act="ord-ej" data-arg="${i}">${esc(e)}</button>`).join('')}</div></div>`;
   return h;
