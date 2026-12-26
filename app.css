@@ -247,3 +247,6 @@ details.nav summary{display:flex;align-items:baseline;gap:10px;cursor:pointer;li
 .dia.mi .pn.va{color:#f9c178;border-color:#f9c178}
 .mg-tramo{padding:0 10px}.sem-c h2{white-space:nowrap}
 .sinb{border:0;background:none;padding:0;text-align:left;font:inherit;line-height:1.35}.sinb span{color:var(--mu)}
+:root{--nub:light-dark(#e6eefb,#1f3149);--nut:light-dark(#1d4f91,#a9c8f5)}
+/* Mac y iPad ancho: el menú va a la izquierda, sin los ajustes de la barra flotante del iPhone */
+@media(min-width:1000px){:root[data-so] nav{left:auto;right:auto;bottom:auto;inset-inline:auto;margin:0;border-radius:0}}
