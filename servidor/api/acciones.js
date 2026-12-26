@@ -82,7 +82,7 @@ function leerEd(){ const ed={}; leer('Ediciones').forEach(function(r){ ed[r.Fech
 function leerCam(){ return leer('Cambios').map(function(r){ return {id:r.Id,tipo:r.Tipo==='imaginaria'?'imaginaria':r.Tipo==='nucleo'?'nucleo':'guardia',fecha:r.Fecha,de:r.De,a:r.A,vuelta:r.Vuelta||null,creado:r.Creado,autor:r.Autor,anulado:r.Anulado==='SI',anuladoEn:r.AnuladoEn,anuladoPor:r.AnuladoPor,estado:r.Estado||'firmado',firmadoEn:r.FirmadoEn,pdfId:r.PdfId,espera:(function(){ try{ return r.Espera?JSON.parse(r.Espera):null; }catch(_){ return null; } })(),enlace:r.Enlace||'',grupo:r.Grupo||'',_row:r._row,_raw:r}; }); }
 // El núcleo se fija al activarlo: después solo cambia con cambios de núcleo firmados (no se recalcula con cada cambio)
 function nucleoFijo(C){ try{ const o=JSON.parse(C.NucleoFijo||'null'); return o&&o.dias?o:null; }catch(_){ return null; } }
-function asegurarNucleoFijo(){
+export function asegurarNucleoFijo(){
   const C=cfg(), n=nucleo(C), f=nucleoFijo(C);
   if(!n){ return; }
   if(f&&f.desde===n.desde&&f.hasta===n.hasta) return;
