@@ -24,7 +24,7 @@ function sinChoque(C,ps,id,d,i){ const l=(H.otros||{})[id]; if(!l) return; const
 export const FUNCIONES={cambios:{n:'Cambios de guardia entre compañeros',g:'Cambios'},cambiosImag:{n:'Cambios de imaginaria',g:'Cambios'},cambiosNuc:{n:'Cambios de núcleo de reacción',g:'Cambios'},firma:{n:'Firma obligatoria en los cambios',g:'Cambios'},marcas:{n:'Marcas y notas de los cambios en el cuadrante',g:'Cambios'},
   imaginaria:{n:'Imaginaria',g:'Servicios'},navidad:{n:'Corte de Navidad',g:'Servicios'},nucleo:{n:'Núcleo de reacción',g:'Servicios'},sorteo:{n:'Sorteo de turnos',g:'Servicios'},coberturas:{n:'Coberturas de ausencias',g:'Servicios'},edicion:{n:'Edición de días a mano',g:'Servicios'},bloqueos:{n:'Bloqueo de meses',g:'Servicios'},
   solicitudes:{n:'Solicitudes de vacaciones y permisos',g:'Personas'},presentes:{n:'Presente / tiro',g:'Personas'},actividades:{n:'Actividades de la sección',g:'Personas'},contactos:{n:'Teléfono y correo visibles para los compañeros',g:'Personas'},notas:{n:'Notas personales en el calendario',g:'Personas'},calendario:{n:'Conexión con el calendario del móvil',g:'Personas'},
-  avisos:{n:'Avisos dentro de la app',g:'Herramientas'},registro:{n:'Registro de movimientos',g:'Herramientas'},ordenes:{n:'Chat de órdenes',g:'Herramientas'},exportar:{n:'Exportar a Excel',g:'Herramientas'}};
+  avisos:{n:'Avisos dentro de la app',g:'Herramientas'},push:{n:'Notificaciones en el móvil',g:'Herramientas'},registro:{n:'Registro de movimientos',g:'Herramientas'},ordenes:{n:'Chat de órdenes',g:'Herramientas'},exportar:{n:'Exportar a Excel',g:'Herramientas'}};
 const sistemas=()=>JSON.parse(cfg().Sistemas||'[]');
 const sisHoy=()=>{ const l=sistemas(); return l.filter(s=>s.desde<=H.hoy).pop()||l[0]||{}; };
 export function activa(k){ const C=cfg(); if(k==='imaginaria'||k==='navidad') return sisHoy()[k]!==false; if(k==='nucleo') return !!nucleo(C); return JSON.parse(C.Funciones||'{}')[k]!==false; }
@@ -357,6 +357,7 @@ function accionAut(a,P,yoId){
       if(!P.aceptar){
         c.Estado='rechazado'; c._raw.Estado='rechazado'; c._raw.FirmadoEn=ahora(); guardarObj('Cambios',c._raw);
         registro(yo.id,'Cambio rechazado',yo.nombre+' rechaza hacer la guardia del '+fmtCorto(c.fecha)+' de '+nom(ps,c.de)+'.',c.fecha,c.id);
+        avisar(c.de,'Han rechazado tu cambio del '+fmtCorto(c.fecha),yo.nombre+' no puede hacer tu '+nomServ(c)+' del '+fmtLargo(c.fecha)+'. Puedes pedírselo a otra persona.');
         bump(); return fin();
       }
       const f2=firmaValida(P.firma);
@@ -399,6 +400,7 @@ function accionAut(a,P,yoId){
       if(c.grupo){ cancelarGrupo(c.grupo,ps); registro(yo.id,'Solicitud cancelada',yo.nombre+' cancela la solicitud de cambio del '+fmtCorto(c.fecha)+' y las imaginarias que iban con ella.',c.fecha,c.id); bump(); return fin(); }
       c._raw.Estado='cancelado'; c._raw.FirmadoEn=ahora(); guardarObj('Cambios',c._raw);
       registro(yo.id,'Solicitud cancelada',yo.nombre+' cancela la solicitud de cambio del '+fmtCorto(c.fecha)+' ('+nom(ps,c.de)+' → '+nom(ps,c.a)+').',c.fecha,c.id);
+      [c.de,c.a].forEach(function(id){ if(id!==yo.id) avisar(id,'Cancelado: cambio del '+fmtCorto(c.fecha),yo.nombre+' ha cancelado el cambio de '+nomServ(c)+' del '+fmtLargo(c.fecha)+' entre '+nom(ps,c.de)+' y '+nom(ps,c.a)+'.'); });
       bump(); return fin();
     }
     case 'cambioMaster': {
@@ -446,6 +448,7 @@ function accionAut(a,P,yoId){
       if(c.anulado) return fin();
       c._raw.Anulado='SI'; c._raw.AnuladoEn=ahora(); c._raw.AnuladoPor=yo.id; guardarObj('Cambios',c._raw);
       registro(yo.id,'Cambio anulado',yo.nombre+' anula el cambio del '+fmtCorto(c.fecha)+' ('+nom(ps,c.de)+' → '+nom(ps,c.a)+')',c.fecha,c.id);
+      [c.de,c.a].forEach(function(id){ if(id!==yo.id) avisar(id,'Se ha anulado tu cambio del '+fmtCorto(c.fecha),yo.nombre+' (Master) ha anulado el cambio de '+nomServ(c)+' del '+fmtLargo(c.fecha)+' entre '+nom(ps,c.de)+' y '+nom(ps,c.a)+'. Vuelve a quedar como estaba.'); });
       bump(); return fin();
     }
     // ----- incidencias y solicitudes -----

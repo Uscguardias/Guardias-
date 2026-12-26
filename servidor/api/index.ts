@@ -1,7 +1,8 @@
 // API de Guardias. La base de datos está cerrada: todo pasa por aquí y cada respuesta lleva solo lo que esa persona puede ver.
 import { db } from "./db.ts";
 // @ts-ignore reglas en JavaScript
-import { calendario, construir, datosPdf, disponibles, ejecutar } from "./servicio.js";
+import { calendario, construir, datosPdf, disponibles, ejecutar, notificacion, recordatorioDePrueba, recordatorios } from "./servicio.js";
+import { type Clave, claveNueva, deB64u, enviar, servicioOk } from "./push.ts";
 const CORS = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "content-type, authorization", "Access-Control-Allow-Methods": "GET, POST, OPTIONS" };
 class Aviso extends Error { estado: number; constructor(m: string, e = 400) { super(m); this.estado = e; } }
 type F = Record<string, any>;
@@ -15,16 +16,49 @@ async function sesion(req: Request) {
   const token = (req.headers.get("authorization") || "").replace(/^Bearer /, ""), yo = token ? await rpc("app_sesion", { p_token: token }) : null;
   if (!yo) throw new Aviso("Tu sesión ha caducado. Entra otra vez con tu PIN.", 401); return { yo, token };
 }
-const todo = async (yo: F, datos: F) => ({ ...regla(() => construir(datos, yo.id, ahora())), ...(await rpc("app_mio", { p_persona: yo.id })) });
+// ----- notificaciones -----
+let CL: Clave | null = null;
+const clavePush = async (): Promise<Clave> => { if (CL) return CL; const v = await rpc("app_push_clave", { p_nueva: null }) || await rpc("app_push_clave", { p_nueva: JSON.stringify(await claveNueva()) }); return CL = JSON.parse(v); };
+const CATS = ["cambios", "peticiones", "cuadrante", "recordatorio"];
+const despues = (p: Promise<unknown>) => { const q = p.catch((e) => console.error("push", e)), E = (globalThis as F).EdgeRuntime; if (E?.waitUntil) E.waitUntil(q); };
+// Envía a todos los dispositivos de cada persona y olvida los que ya no existen
+async function notificar(l: { id: string; cat?: string; m: F }[]) {
+  if (!l.length) return { ok: 0, total: 0 }; const k = await clavePush(), sus: F[] = await rpc("app_push_de", { p_personas: [...new Set(l.map((x) => x.id))] }); let ok = 0; const est: number[] = [];
+  await Promise.all(l.flatMap((x) => sus.filter((s) => s.persona_id === x.id && !(x.cat && s.prefs?.[x.cat] === false)).map(async (s) => { const e = await enviar(k, s as any, x.m); est.push(e); if (e >= 200 && e < 300) ok++; else if (e === 404 || e === 410) await rpc("app_push_baja", { p_endpoint: s.endpoint, p_persona: null }); else console.error("push", e, new URL(s.endpoint).hostname); })));
+  return { ok, total: est.length, estados: est };
+}
+const todo = async (yo: F, datos: F) => ({ ...regla(() => construir(datos, yo.id, ahora())), ...(await rpc("app_mio", { p_persona: yo.id })), push: { clave: (await clavePush()).pub, prefs: datos.personas.find((p: F) => p.id === yo.id)?.push || {} } });
 const PUB: Record<string, (P: F, req: Request) => Promise<unknown>> = {
   async nombres(P, req) { return resp(await rpc("app_nombres", { p_codigo: String(P.codigo || ""), p_ip: ip(req) })); },
   async login(P, req) { return resp(await rpc("app_login", { p_codigo: String(P.codigo || ""), p_persona: String(P.id || ""), p_pin: String(P.pin || ""), p_ip: ip(req) })); },
 };
+// Recordatorios de las 20:00: la llama la base de datos con su propia clave
+async function tarea(P: F) {
+  const u = await rpc("app_tarea", { p_clave: String(P.clave || "") }); if (!u) throw new Aviso("Sin permiso.", 403);
+  if (+new Intl.DateTimeFormat("es-ES", { timeZone: "Europe/Madrid", hour: "2-digit", hourCycle: "h23" }).format(new Date()) !== 20) return { hora: false };
+  let ok = 0; for (const id in u) { const d = await rpc("app_datos", { p_unidad: id }), l = []; for (const r of recordatorios(d, u[id], ahora())) if (await rpc("app_recordar", { p_persona: r.id, p_fecha: r.fecha })) l.push({ id: r.id, cat: "recordatorio", m: r.m }); ok += (await notificar(l)).ok; } return { ok };
+}
 const PRI: Record<string, (P: F, yo: F, token: string) => Promise<unknown>> = {
   async estado(_P, yo) { return await todo(yo, await rpc("app_datos", { p_unidad: yo.unidad_id })); },
   async salir(_P, _yo, token) { await rpc("app_salir", { p_token: token }); return {}; },
   async cambiarPin(P, _yo, token) { return resp(await rpc("app_cambiar_pin", { p_token: token, p_actual: String(P.actual || ""), p_nuevo: String(P.nuevo || "") })); },
   async nota(P, yo) { if (!/^\d{4}-\d{2}-\d{2}$/.test(String(P.fecha))) throw new Aviso("Fecha no válida."); await rpc("app_nota", { p_persona: yo.id, p_fecha: P.fecha, p_texto: String(P.texto || "").trim().slice(0, 80) }); return {}; },
+  async pushAlta(P, yo, token) {
+    const s = P.sub || {}, k = s.keys || {}, e = String(s.endpoint || ""); let bien = e.length < 1000 && servicioOk(e); try { bien = bien && deB64u(String(k.p256dh)).length === 65 && deB64u(String(k.auth)).length === 16; } catch { bien = false; }
+    if (!bien) throw new Aviso("Este navegador no permite notificaciones de esta app."); await rpc("app_push_alta", { p_token: token, p_persona: yo.id, p_endpoint: e, p_p256dh: k.p256dh, p_auth: k.auth }); return {};
+  },
+  async pushBaja(P, yo) { await rpc("app_push_baja", { p_endpoint: String(P.endpoint || ""), p_persona: yo.id }); return {}; },
+  async pushPrefs(P, yo) { const o: F = {}; for (const c of CATS) if (P.prefs?.[c] === false) o[c] = false; await rpc("app_push_prefs", { p_persona: yo.id, p_prefs: o }); return { prefs: o }; },
+  // Prueba: a los 10 segundos, para que dé tiempo a bloquear el móvil, o el recordatorio de la próxima guardia al momento
+  async pushPrueba(P, yo) {
+    if (P.que === "recordatorio") {
+      const m = recordatorioDePrueba(await rpc("app_datos", { p_unidad: yo.unidad_id }), yo.id, ahora()) || { ir: "hoy", t: "Mañana tienes guardia de 24 h", c: "Es un ejemplo: ahora no tienes servicios próximos." };
+      const r = await notificar([{ id: yo.id, m }]); if (!r.total) throw new Aviso("No tienes ningún dispositivo con las notificaciones activadas."); if (!r.ok) throw new Aviso("El servicio de notificaciones no la ha aceptado (" + r.estados + ")."); return r;
+    }
+    if (!(await rpc("app_push_de", { p_personas: [yo.id] })).length) throw new Aviso("No tienes ningún dispositivo con las notificaciones activadas.");
+    despues(new Promise((z) => setTimeout(z, 10000)).then(() => notificar([{ id: yo.id, m: { ir: "avisosmios", t: "Notificación de prueba", c: "Si lees esto con el móvil bloqueado, funciona." } }])));
+    return {};
+  },
   async avisosLeidos(_P, yo) { await rpc("app_avisos_leidos", { p_persona: yo.id }); return {}; },
   async enlaceCalendario(P, yo) { return { token: await rpc("app_cal", { p_persona: yo.id, p_nuevo: !!P.nuevo }) }; },
   async disponibles(P, yo) { const d = await rpc("app_datos", { p_unidad: yo.unidad_id }); return regla(() => disponibles(d, yo.id, P.cuadrante, P, ahora())); },
@@ -42,6 +76,7 @@ const PRI: Record<string, (P: F, yo: F, token: string) => Promise<unknown>> = {
     for (let i = 0; i < 6; i++) {
       const d = await rpc("app_datos", { p_unidad: yo.unidad_id }), r = regla(() => ejecutar(d, yo.id, String(P.cuadrante), String(P.que), P.p && typeof P.p === "object" ? P.p : {}, ahora()));
       if (r.ops.length) { const g = await rpc("app_aplicar", { p_unidad: yo.unidad_id, p_version: d.version, p_ops: r.ops }); if (g?.conflicto) { await new Promise((z) => setTimeout(z, 60 + Math.random() * 200)); continue; } d.version = g.version; }
+      despues(notificar(r.ops.filter((o: F) => o.t === "avisos" && o.push).map((o: F) => { const { cat, ...m } = notificacion(o.v); return { id: o.v.persona_id, cat, m }; })));
       return { ...r.extra, estado: await todo(yo, d) };
     }
     throw new Aviso("Hay mucha gente guardando a la vez. Inténtalo de nuevo.", 409);
@@ -55,7 +90,7 @@ Deno.serve(async (req) => {
       return new Response(calendario(await rpc("app_datos", { p_unidad: p.unidad_id }), p.id, ahora()), { headers: { "Content-Type": "text/calendar; charset=utf-8", "Cache-Control": "private, max-age=900" } });
     }
     if (req.method !== "POST") return res({ error: "Usa POST." }, 405);
-    const P: F = (await req.json().catch(() => null)) || {}; if (Object.hasOwn(PUB, P.accion)) return res(await PUB[P.accion](P, req));
+    const P: F = (await req.json().catch(() => null)) || {}; if (P.accion === "tarea") return res(await tarea(P)); if (Object.hasOwn(PUB, P.accion)) return res(await PUB[P.accion](P, req));
     if (!Object.hasOwn(PRI, P.accion)) throw new Aviso("Acción desconocida."); const { yo, token } = await sesion(req); return res(await PRI[P.accion](P, yo, token));
   } catch (e) { if (e instanceof Aviso) return res({ error: e.message }, e.estado); console.error(e); return res({ error: "Ha fallado algo en el servidor. Inténtalo de nuevo." }, 500); }
 });
