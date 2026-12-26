@@ -33,6 +33,7 @@ function funcionDe(a,P){ if(a==='addCambio') return P.tipo==='imaginaria'?'cambi
 // Añade un tramo del sistema de turnos desde una fecha; lo anterior no cambia
 export function ponerSistema(x,desde){ const l=sistemas(), base=l.filter(s=>s.desde<=desde).pop()||l[0], n=Object.assign({},base,x,{desde}); const r=l.filter(s=>s.desde!==desde).concat([n]).sort((a,b)=>a.desde<b.desde?-1:1); setCfg('Sistemas',JSON.stringify(r)); if(H.motor) H.motor.sistemas=r; }
 export function ponerFuncion(k,v){ if(!FUNCIONES[k]) throw new Error('Función no válida.');
+  if(v&&(k==='imaginaria'||k==='navidad')&&sisHoy().ciclo) throw new Error('Con el turno americano no se usa «'+FUNCIONES[k].n+'».');
   if(k==='imaginaria'||k==='navidad'){ if(activa(k)!==v) ponerSistema({[k]:v},H.hoy); return; }
   if(k==='nucleo'){ const n=JSON.parse(cfg().Nucleo||'null'); if(!n){ if(v) throw new Error('Para activar el núcleo, pon antes sus fechas en «Núcleo de reacción».'); return; } n.activo=v; setCfg('Nucleo',JSON.stringify(n)); asegurarNucleoFijo(); return; }
   const f=JSON.parse(cfg().Funciones||'{}'); f[k]=v; setCfg('Funciones',JSON.stringify(f)); }
@@ -518,7 +519,7 @@ function accionAut(a,P,yoId){
       bump(); return fin();
     }
     case 'cubrirAusencia': {
-      soloMaster('coberturas'); const d=fecha(P.fecha), aus=existe(P.ausente), cub=existe(P.cubre);
+      soloMaster('coberturas'); const d=fecha(P.fecha), aus=existe(P.ausente), cub=existe(P.cubre); if(motorServidor(C,ps).sistemaDe(d).ciclo) throw new Error('Con el turno americano no hay imaginaria. Usa «Editar este día» para poner a quien cubre.');
       const motivo=String(P.motivo||'').trim().slice(0,300); if(!motivo) throw new Error('Escribe el motivo de la ausencia.');
       if(leerBloqueos()[d.slice(0,7)]) throw new Error('Ese mes está bloqueado y no se puede reordenar. Desbloquéalo primero o cambia el día a mano.');
       const m=motorServidor(C,ps), f=m.finalOf(d);
@@ -555,7 +556,7 @@ function accionAut(a,P,yoId){
       const e=leerEd()[d]; ms.forEach(function(x,i){ if(x&&antes.indexOf(x)<0) sinChoque(C,ps,x,d,i); });
       const row=[d,JSON.stringify(ms),yo.id,ahora(),motivo];
       if(e) escribir('Ediciones',e._row,row); else anadir('Ediciones',row);
-      registro(yo.id,'Día editado',yo.nombre+' edita a mano el '+fmtCorto(d)+': '+ms.map(function(x){return x?nom(ps,x):'por cubrir';}).join(', ')+'. Motivo: '+motivo,d);
+      registro(yo.id,'Día editado',yo.nombre+' edita a mano el '+fmtCorto(d)+': '+ms.map(function(x){return x?nom(ps,x):sis.ciclo?'':'por cubrir';}).filter(Boolean).join(', ')+'. Motivo: '+motivo,d);
       const ahoraF=(function(){ const f=motorServidor(C,ps).finalOf(d); return f?f.fin.filter(Boolean):[]; })();
       ahoraF.forEach(function(id){ if(antes.indexOf(id)<0) avisar(id,'Te han puesto de guardia el '+fmtCorto(d),yo.nombre+' (Master) te ha puesto de guardia el '+fmtLargo(d)+'.\n\nMotivo: '+motivo); });
       antes.forEach(function(id){ if(ahoraF.indexOf(id)<0) avisar(id,'Te han quitado la guardia del '+fmtCorto(d),yo.nombre+' (Master) te ha quitado de la guardia del '+fmtLargo(d)+'.\n\nMotivo: '+motivo); });

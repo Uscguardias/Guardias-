@@ -81,11 +81,36 @@ function errorCambioImag(m,sw,nombre){
 }
 // Completa un sistema de turnos y calcula sus franjas
 function normSistema(s){
+  const cic=s.ciclo&&/^[MTNL]{2,42}$/.test(s.ciclo.p||'')?s.ciclo:null; if(cic) s=Object.assign({},s,{horas:8});
   const horas=[8,12,24].indexOf(+s.horas)>=0?+s.horas:24, a=String(s.inicio||'08:00').split(':'), h0=(+a[0]||0)+(+a[1]||0)/60, n=24/horas, franjas=[];
   const nombres={1:['Guardia'],2:['Día','Noche'],3:['Mañana','Tarde','Noche']}[n];
   const hh=function(x){ x=((x%24)+24)%24; const m=Math.round((x%1)*60); return String(Math.floor(x)).padStart(2,'0')+':'+String(m).padStart(2,'0'); };
   for(let i=0;i<n;i++) franjas.push({n:nombres[i],ini:h0+i*horas,h:horas,de:hh(h0+i*horas),a:hh(h0+(i+1)*horas)});
-  return {desde:s.desde||'0000-01-01',horas:horas,inicio:hh(h0),porTurno:Math.max(1,+s.porTurno||4),descanso:Math.max(0,+s.descanso||0),imaginaria:s.imaginaria!==false,navidad:s.navidad!==false,franjas:franjas};
+  const r={desde:s.desde||'0000-01-01',horas:horas,inicio:hh(h0),porTurno:Math.max(1,+s.porTurno||4),descanso:Math.max(0,+s.descanso||0),imaginaria:s.imaginaria!==false,navidad:s.navidad!==false,franjas:franjas};
+  if(cic){ r.navidad=false; r.ciclo={p:cic.p,ini:cic.ini,eq:cic.eq||{},min:Math.max(1,+cic.min||1)}; }
+  return r;
+}
+// ----- turno americano: cada persona repite un ciclo de mañanas, tardes, noches y libres (M, T, N, L) -----
+// Número de equipos: el menor con el que cada día se cubren por igual la mañana, la tarde y la noche (o ninguna, si ese día no hay servicio)
+function equiposCiclo(p){
+  const L=p.length, tot={}; p.split('').forEach(function(l){ if(l!=='L') tot[l]=(tot[l]||0)+1; });
+  for(let E=1;E<=L;E++){ if(L%E) continue; const paso=L/E; let ok=true;
+    for(let r=0;r<paso&&ok;r++){ const n={}; for(let t=0;t<E;t++){ const l=p[r+t*paso]; n[l]=(n[l]||0)+1; } const v=Object.keys(tot).map(function(l){return (n[l]||0)/tot[l];}); if(v.some(function(x){return x!==v[0];})) ok=false; }
+    if(ok) return E; }
+  return L;
+}
+// Reparte a la gente en equipos respetando los que ya tienen; los nuevos van al equipo con menos personas
+function repartirEquipos(orden,E,eq){
+  const o={}, n=Array.from({length:E},function(){return 0;}), hay=eq&&orden.some(function(id){return eq[id]>=0&&eq[id]<E;});
+  orden.forEach(function(id,i){ const t=hay?eq[id]:Math.floor(i*E/orden.length); if(t>=0&&t<E){ o[id]=t; n[t]++; } });
+  orden.forEach(function(id){ if(o[id]===undefined){ const t=n.indexOf(Math.min.apply(null,n)); o[id]=t; n[t]++; } });
+  return o;
+}
+// Personas por turno que salen con ese reparto: {min,max}
+function porTurnoCiclo(p,orden,eq){
+  const E=equiposCiclo(p), paso=p.length/E, n=Array.from({length:E},function(){return 0;}); orden.forEach(function(id){ n[eq[id]]++; }); let min=Infinity, max=0;
+  for(let r=0;r<p.length;r++) ['M','T','N'].forEach(function(l){ if(p.indexOf(l)<0) return; let s=0, hay=false; for(let t=0;t<E;t++) if(p[(r+t*paso)%p.length]===l){ s+=n[t]; hay=true; } if(!hay) return; if(s<min) min=s; if(s>max) max=s; });
+  return {min:min===Infinity?0:min,max:max};
 }
 function crearMotor(st){
   st=st||{};
@@ -146,6 +171,18 @@ function crearMotor(st){
       else {picked.push(mid); last=idx;} }
     return {picked:picked,skipped:skipped,next:last<0?ptr:(last+1)%L};
   }
+  // Turno americano: cada uno hace lo que le toca en su ciclo; si falta, su puesto no lo ocupa otro
+  function pickCiclo(d){
+    const s=sistemaDe(d), c=s.ciclo, L=c.p.length, E=equiposCiclo(c.p), k=Math.round((D.p(d)-D.p(c.ini))/864e5), base=Array.from({length:huecos(d)},function(){return null;}), skipped=[];
+    ordenDe(d).forEach(function(id){ const e=c.eq[id]; if(!(e>=0&&e<E)) return; const l=c.p[(((k+e*L/E)%L)+L)%L], b='MTN'.indexOf(l); if(b<0) return;
+      let i=b*s.porTurno; while(i<(b+1)*s.porTurno&&base[i]) i++;
+      let r=unavail(id,d); const t=tramoH(d,b*s.porTurno);
+      if(!r&&chocaExterno(id,t,s.descanso)) r='no disponible'; if(!r&&ult[id]!=null&&t.ini<ult[id]) r='sale de otro turno'; if(!r&&i>=(b+1)*s.porTurno) r='turno completo';
+      if(r) skipped.push({id:id,motivo:r}); else base[i]=id; });
+    return {base:base,skipped:skipped};
+  }
+  // Puestos vacíos que no hacen falta (por encima del mínimo del turno americano)
+  function sobraDe(d,fin){ const s=sistemaDe(d); if(!s.ciclo) return null; const o=[], L=s.ciclo.p.length, E=equiposCiclo(s.ciclo.p), k=Math.round((D.p(d)-D.p(s.ciclo.ini))/864e5), hoy={}; for(let e=0;e<E;e++) hoy[s.ciclo.p[(((k+e*L/E)%L)+L)%L]]=1; s.franjas.forEach(function(f,b){ const ids=fin.slice(b*s.porTurno,(b+1)*s.porTurno), usa=hoy['MTN'[b]]; let falta=usa?Math.max(0,s.ciclo.min-ids.filter(Boolean).length):0; ids.forEach(function(id){ if(id) o.push(false); else if(falta>0){ falta--; o.push(false); } else o.push(true); }); }); return o; }
   let cache=null, fm={}, dm={}, im={}, nuc=null;
   // Núcleo de reacción (localizada): 4 por día, en orden de antigüedad, saltando a quien tiene otro servicio o permiso
   const NUC=st.nucleo&&st.nucleo.desde&&st.nucleo.hasta?st.nucleo:null;
@@ -180,8 +217,9 @@ function crearMotor(st){
           }
           d=D.add(d,1); continue;
         }
-        const x=xmasInfo(d); let r, tipo='normal';
-        if(x){
+        const x=xmasInfo(d), cic=sistemaDe(d).ciclo?pickCiclo(d):null; let r, tipo='normal';
+        if(cic) r={picked:cic.base,skipped:cic.skipped};
+        else if(x){
           let g=res.groups[x.Y];
           if(!g){ const rot=orden.map(function(_,k){return orden[(ptr+k)%n];}), h=Math.ceil(n/2); g=res.groups[x.Y]={A:rot.slice(0,h),B:rot.slice(h),pa:0,pb:0,start:x.start}; }
           const k=x.block===1?'pa':'pb', grp=x.block===1?g.A:g.B;
@@ -189,9 +227,9 @@ function crearMotor(st){
           ptr=pick(orden,ptr,d,true).next; // el cuadrante corrido sigue avanzando en la sombra
         } else { r=pick(orden,ptr,d); ptr=r.next; }
         const base=r.picked.slice(); while(base.length<huecos(d)) base.push(null);
-        r.picked.forEach(function(id,i){ ult[id]=tramoH(d,i).fin; });
+        r.picked.forEach(function(id,i){ if(id) ult[id]=tramoH(d,i).fin; });
         res.days[d]={d:d,tipo:tipo,base:base,skipped:r.skipped,xmas:x};
-        (cobDia[d]||[]).forEach(function(c){ saltos[c.cubre]=(saltos[c.cubre]||0)+1; saltoDe[c.cubre]=d; });
+        if(!cic) (cobDia[d]||[]).forEach(function(c){ saltos[c.cubre]=(saltos[c.cubre]||0)+1; saltoDe[c.cubre]=d; });
         if(ultimo){
           const gr={}; let hay=false;
           Object.keys(res.groups).forEach(function(Y){ const g=res.groups[Y]; if(g.start&&D.add(g.start,13)>d){ gr[Y]={A:g.A.slice(),B:g.B.slice(),sigA:rot(g.A,g.pa),sigB:rot(g.B,g.pb),start:g.start}; hay=true; } });
@@ -314,6 +352,7 @@ function crearMotor(st){
       return Object.assign({},p,{conf:conf});
     });
     dm[d]={franjas:franjasDe(d,f.fin),d:d,tipo:f.b.tipo,xmas:f.b.xmas,base:f.b.base,skipped:f.b.skipped,fin:f.fin,origen:f.origen,editado:f.editado,edicion:f.editado?{motivo:ed[d].motivo||'',autor:ed[d].autor||'',miembros:ed[d].miembros}:null,bloqueado:!!f.b.bloqueado,avisos:avisos,pres:pres,imaginaria:imaginaria,imagOrigen:io.origen,nucleo:(nucleoOf(d)||{lista:[]}).lista,nucleoOrigen:(nucleoOf(d)||{origen:[]}).origen};
+    const so=sobraDe(d,f.fin); if(so) dm[d].sobra=so;
     return dm[d];
   }
   // Notas de cambio de un día: {personaId: {t:texto, triple:bool}}. nombre(id) devuelve el nombre a mostrar.
