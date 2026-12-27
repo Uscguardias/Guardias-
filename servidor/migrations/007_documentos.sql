@@ -1,0 +1,21 @@
+-- Documentos firmados: el PDF queda fijo al firmarse o resolverse, y se copia al Drive del propietario si lo ha conectado.
+alter table public.unidades add column docs_desde timestamptz not null default now();
+create table public.documentos(clave text primary key, unidad_id text not null references public.unidades on delete cascade, ref text not null, clase text not null check(clase in('cambio','solicitud')), nombre text not null, pdf text, drive_id text, creado timestamptz not null default now(), check(pdf is not null or drive_id is not null));
+create index on public.documentos(unidad_id,creado);
+create table public.conexiones(unidad_id text primary key references public.unidades on delete cascade, clave text not null, url text, activa boolean not null default false, creada timestamptz not null default now());
+do $$ declare t text; begin foreach t in array array['documentos','conexiones'] loop execute format('alter table public.%I enable row level security',t); execute format('revoke all on public.%I from anon, authenticated',t); execute format('grant select,insert,update,delete on public.%I to service_role',t); end loop; end $$;
+create function public.app_docs(p_unidad text) returns jsonb language sql stable set search_path='' as $$ select jsonb_build_object('desde',(select docs_desde from public.unidades where id=p_unidad),'drive',coalesce((select activa from public.conexiones where unidad_id=p_unidad),false),'refs',(select coalesce(jsonb_object_agg(clave,case when pdf is null then 'd' when drive_id is null then 'p' else 'x' end),'{}') from public.documentos where unidad_id=p_unidad)) $$;
+create function public.app_doc_guardar(p_unidad text,p_clave text,p_ref text,p_clase text,p_nombre text,p_pdf text) returns void language sql set search_path='' as $$ insert into public.documentos(clave,unidad_id,ref,clase,nombre,pdf) values(p_clave,p_unidad,p_ref,p_clase,p_nombre,p_pdf) on conflict(clave) do nothing $$;
+create function public.app_doc_leer(p_unidad text,p_claves text[]) returns jsonb language sql stable set search_path='' as $$ select coalesce(jsonb_agg(jsonb_build_object('clave',clave,'nombre',nombre,'pdf',pdf,'drive_id',drive_id)),'[]') from public.documentos where unidad_id=p_unidad and clave=any(p_claves) $$;
+create function public.app_doc_pend(p_unidad text) returns jsonb language sql stable set search_path='' as $$ select coalesce(jsonb_agg(jsonb_build_object('clave',clave,'clase',clase,'nombre',nombre,'pdf',pdf)),'[]') from (select * from public.documentos where unidad_id=p_unidad and drive_id is null order by creado limit 15) x $$;
+create function public.app_doc_subido(p_unidad text,p_clave text,p_id text) returns void language sql set search_path='' as $$ update public.documentos set drive_id=p_id where unidad_id=p_unidad and clave=p_clave and drive_id is null $$;
+create function public.app_drive(p_unidad text,p_que text,p_url text) returns jsonb language plpgsql set search_path='' as $$ begin
+ if p_que='preparar' then insert into public.conexiones(unidad_id,clave) values(p_unidad,encode(extensions.gen_random_bytes(24),'hex')) on conflict(unidad_id) do nothing;
+ elsif p_que='conectar' then update public.conexiones set url=p_url,activa=true where unidad_id=p_unidad;
+ elsif p_que='quitar' then delete from public.conexiones where unidad_id=p_unidad; end if;
+ return (select jsonb_build_object('clave',clave,'url',url,'activa',activa) from public.conexiones where unidad_id=p_unidad); end $$;
+-- Al volver a los datos de partida se quitan los documentos hechos desde entonces (las copias de Drive no se tocan)
+create function public.docs_partida() returns trigger language plpgsql set search_path='' as $$ begin delete from public.documentos where unidad_id=new.unidad_id and creado>new.creada; return new; end $$;
+revoke all on function public.docs_partida() from public, anon, authenticated;
+create trigger docs_partida after update of usada on public.copias for each row when (old.usada is null and new.usada is not null) execute function public.docs_partida();
+do $$ declare f text; begin for f in select p.oid::regprocedure::text from pg_proc p where p.pronamespace='public'::regnamespace and p.proname like 'app\_%' loop execute 'revoke all on function '||f||' from public, anon, authenticated'; execute 'grant execute on function '||f||' to service_role'; end loop; end $$;

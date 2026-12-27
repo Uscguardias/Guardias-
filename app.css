@@ -251,3 +251,4 @@ details.nav summary{display:flex;align-items:baseline;gap:10px;cursor:pointer;li
 /* Mac y iPad ancho: el menú va a la izquierda, sin los ajustes de la barra flotante del iPhone */
 @media(min-width:1000px){:root[data-so] nav{left:auto;right:auto;bottom:auto;inset-inline:auto;margin:0;border-radius:0}}
 .avs-b{margin:0 0 6px!important}.avs .li{flex-wrap:nowrap;align-items:flex-start}.avs .li>.grow{min-width:0;overflow-wrap:anywhere}
+.pasos-l{margin:12px 0 0;padding-left:22px;display:grid;gap:14px}.pasos-l li::marker{font-weight:700;color:var(--ac)}.pasos-l a{color:var(--ac);font-weight:600}

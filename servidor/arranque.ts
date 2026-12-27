@@ -1,6 +1,6 @@
 // Prepara una base nueva: aplica las migraciones que falten y carga los datos que se le den. Se despliega un momento y se sustituye por la API.
 import postgres from "npm:postgres@3.4.5";
-const M = ["001_esquema", "002_funciones_completas", "003_turno_americano", "004_notificaciones", "005_copias", "006_avisos"], T = ["unidades", "secciones", "personas", "cuadrantes", "cuadrante_miembros", "orden_historico", "sistemas", "permisos", "incidencias", "ediciones", "cambios", "sorteos", "registro", "firmas"];
+const M = ["001_esquema", "002_funciones_completas", "003_turno_americano", "004_notificaciones", "005_copias", "006_avisos", "007_documentos"], T = ["unidades", "secciones", "personas", "cuadrantes", "cuadrante_miembros", "orden_historico", "sistemas", "permisos", "incidencias", "ediciones", "cambios", "sorteos", "registro", "firmas"];
 export function arranque(sha: string, datos: [string, Record<string, unknown>[]][] | null, propietario: { unidad: string } | null) {
   Deno.serve(async () => {
     const sql = postgres(Deno.env.get("SUPABASE_DB_URL")!, { max: 1, prepare: false }), o: Record<string, unknown> = {};

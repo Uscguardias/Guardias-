@@ -1,7 +1,8 @@
 // API de Guardias. La base de datos está cerrada: todo pasa por aquí y cada respuesta lleva solo lo que esa persona puede ver.
 import { db } from "./db.ts";
 // @ts-ignore reglas en JavaScript
-import { calendario, construir, datosPdf, disponibles, ejecutar, notificacion, recordatorioDePrueba, recordatorios } from "./servicio.js";
+import { calendario, construir, disponibles, docsDe, ejecutar, notificacion, recordatorioDePrueba, recordatorios } from "./servicio.js";
+import { archivar, drive, juntar, programa, subir, traer, urlScriptOk } from "./documentos.ts";
 import { type Clave, claveNueva, deB64u, enviar, servicioOk } from "./push.ts";
 const CORS = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "content-type, authorization", "Access-Control-Allow-Methods": "GET, POST, OPTIONS" };
 class Aviso extends Error { estado: number; constructor(m: string, e = 400) { super(m); this.estado = e; } }
@@ -27,7 +28,10 @@ async function notificar(l: { id: string; cat?: string; m: F }[]) {
   await Promise.all(l.flatMap((x) => sus.filter((s) => s.persona_id === x.id && !(x.cat && s.prefs?.[x.cat] === false)).map(async (s) => { const e = await enviar(k, s as any, x.m); est.push(e); if (e >= 200 && e < 300) ok++; else if (e === 404 || e === 410) await rpc("app_push_baja", { p_endpoint: s.endpoint, p_persona: null }); else console.error("push", e, new URL(s.endpoint).hostname); })));
   return { ok, total: est.length, estados: est };
 }
-const todo = async (yo: F, datos: F) => ({ ...regla(() => construir(datos, yo.id, ahora())), ...(await rpc("app_mio", { p_persona: yo.id })), push: { clave: (await clavePush()).pub, prefs: datos.personas.find((p: F) => p.id === yo.id)?.push || {} }, ...(yo.propietario ? { partida: await rpc("app_partida", { p_unidad: yo.unidad_id }) } : {}) });
+const todo = async (yo: F, datos: F) => ({ ...regla(() => construir(datos, yo.id, ahora())), ...(await rpc("app_mio", { p_persona: yo.id })), push: { clave: (await clavePush()).pub, prefs: datos.personas.find((p: F) => p.id === yo.id)?.push || {} }, ...(await listaDocs(yo, datos)), ...(yo.propietario ? { partida: await rpc("app_partida", { p_unidad: yo.unidad_id }) } : {}) });
+// Lista corta de los documentos que puede descargar cada uno
+const listaDocs = async (yo: F, d: F) => { const dc = await rpc("app_docs", { p_unidad: yo.unidad_id }), l: F[] = regla(() => docsDe(d, yo.id, dc)); return { docs: l.map((x) => ({ id: x.ref, k: x.clase, f: x.f, h: x.h, t: x.t, p: x.p, e: x.e })), ...(yo.propietario ? { drive: { activa: dc.drive, pend: Object.values(dc.refs).filter((v) => v === "p").length } } : {}) }; };
+const MAXDOC = 60, soloProp = (yo: F) => { if (!yo.propietario) throw new Aviso("Solo el propietario puede hacer esto.", 403); };
 const PUB: Record<string, (P: F, req: Request) => Promise<unknown>> = {
   async nombres(P, req) { return resp(await rpc("app_nombres", { p_codigo: String(P.codigo || ""), p_ip: ip(req) })); },
   async login(P, req) { return resp(await rpc("app_login", { p_codigo: String(P.codigo || ""), p_persona: String(P.id || ""), p_pin: String(P.pin || ""), p_ip: ip(req) })); },
@@ -36,7 +40,7 @@ const PUB: Record<string, (P: F, req: Request) => Promise<unknown>> = {
 async function tarea(P: F) {
   const u = await rpc("app_tarea", { p_clave: String(P.clave || "") }); if (!u) throw new Aviso("Sin permiso.", 403);
   if (+new Intl.DateTimeFormat("es-ES", { timeZone: "Europe/Madrid", hour: "2-digit", hourCycle: "h23" }).format(new Date()) !== 20) return { hora: false };
-  let ok = 0; for (const id in u) { const d = await rpc("app_datos", { p_unidad: id }), l = []; for (const r of recordatorios(d, u[id], ahora())) if (await rpc("app_recordar", { p_persona: r.id, p_fecha: r.fecha })) l.push({ id: r.id, cat: "recordatorio", m: r.m }); ok += (await notificar(l)).ok; } return { ok };
+  let ok = 0; for (const id in u) { despues(archivar(rpc, id)); const d = await rpc("app_datos", { p_unidad: id }), l = []; for (const r of recordatorios(d, u[id], ahora())) if (await rpc("app_recordar", { p_persona: r.id, p_fecha: r.fecha })) l.push({ id: r.id, cat: "recordatorio", m: r.m }); ok += (await notificar(l)).ok; } return { ok };
 }
 const PRI: Record<string, (P: F, yo: F, token: string) => Promise<unknown>> = {
   async estado(_P, yo) { return await todo(yo, await rpc("app_datos", { p_unidad: yo.unidad_id })); },
@@ -70,16 +74,30 @@ const PRI: Record<string, (P: F, yo: F, token: string) => Promise<unknown>> = {
     const d = await rpc("app_datos", { p_unidad: yo.unidad_id }), r = regla(() => ejecutar(d, yo.id, String(P.cuadrante), String(P.que), P.p || {}, ahora())), e = regla(() => construir(d, yo.id, ahora()));
     return { cuadrantes: e.cuadrantes.filter((c: F) => c.id === P.cuadrante || c.id === r.extra.cuadrante) };
   },
-  async pdfCambio(P, yo) {
-    const d = await rpc("app_datos", { p_unidad: yo.unidad_id }), x = regla(() => datosPdf(d, yo.id, String(P.id))), f = await rpc("app_firmas", { p_cambio: x.id });
-    const { pdf } = await import("./pdf.ts"); return { nombre: `Cambio ${x.tipo} ${x.iso}.pdf`, base64: await pdf(x, f) };
+  // Uno o varios documentos; si son varios, juntos en un solo PDF
+  async documentos(P, yo) {
+    const pedidos = new Set((Array.isArray(P.ids) ? P.ids : []).map(String)), d = await rpc("app_datos", { p_unidad: yo.unidad_id }), dc = await rpc("app_docs", { p_unidad: yo.unidad_id }), l: F[] = regla(() => docsDe(d, yo.id, dc)).filter((x: F) => pedidos.has(x.ref));
+    if (!l.length) throw new Aviso("No tienes acceso a ese documento."); if (l.length > MAXDOC) throw new Aviso(`Como mucho ${MAXDOC} documentos de una vez. Elige menos días.`);
+    l.reverse(); let t: (string | null)[]; try { t = await traer(rpc, yo.unidad_id, l); } catch (e) { throw new Aviso((e as Error).message); } const ok = t.filter((x): x is string => !!x); if (!ok.length) throw new Aviso("No se ha encontrado en Drive. Puede que se haya borrado.");
+    return { nombre: l.length === 1 ? l[0].nombre : `Documentos ${l[0].f} a ${l[l.length - 1].f}.pdf`, base64: l.length === 1 ? ok[0] : await juntar(ok), faltan: l.length - ok.length };
   },
+  async pdfCambio(P, yo) { return await PRI.documentos({ ids: [P.id] }, yo, ""); },
+  // Conexión con el Drive del propietario
+  async drivePreparar(_P, yo) { soloProp(yo); const k = await rpc("app_drive", { p_unidad: yo.unidad_id, p_que: "preparar", p_url: null }); return { codigo: programa(k.clave, "Guardias - Documentos firmados") }; },
+  async driveConectar(P, yo) {
+    soloProp(yo); const url = String(P.url || "").trim(), k = await rpc("app_drive", { p_unidad: yo.unidad_id, p_que: "leer", p_url: null }); if (!k) throw new Aviso("Primero copia el código."); if (!urlScriptOk(url)) throw new Aviso("Esa dirección no es la de la aplicación web. Empieza por https://script.google.com/macros/s/ y termina en /exec.");
+    let r: F; try { r = await drive({ ...k, url }, { que: "probar" }); } catch (e) { throw new Aviso((e as Error).message); } if (r.ok !== true) throw new Aviso("La respuesta de Google no es la esperada. Revisa que has pegado todo el código.");
+    await rpc("app_drive", { p_unidad: yo.unidad_id, p_que: "conectar", p_url: url }); despues(archivar(rpc, yo.unidad_id)); return { estado: await todo(yo, await rpc("app_datos", { p_unidad: yo.unidad_id })) };
+  },
+  async driveSubir(_P, yo) { soloProp(yo); try { await archivar(rpc, yo.unidad_id); while (await subir(rpc, yo.unidad_id)); } catch (e) { throw new Aviso((e as Error).message); } return { estado: await todo(yo, await rpc("app_datos", { p_unidad: yo.unidad_id })) }; },
+  async driveQuitar(_P, yo) { soloProp(yo); await rpc("app_drive", { p_unidad: yo.unidad_id, p_que: "quitar", p_url: null }); return { estado: await todo(yo, await rpc("app_datos", { p_unidad: yo.unidad_id })) }; },
   // Cualquier otra acción pasa por las reglas y se guarda de una sola vez; si alguien ha guardado entretanto, se repite con lo último
   async accion(P, yo) {
     for (let i = 0; i < 6; i++) {
       const d = await rpc("app_datos", { p_unidad: yo.unidad_id }), r = regla(() => ejecutar(d, yo.id, String(P.cuadrante), String(P.que), P.p && typeof P.p === "object" ? P.p : {}, ahora()));
       if (r.ops.length) { const g = await rpc("app_aplicar", { p_unidad: yo.unidad_id, p_version: d.version, p_ops: r.ops }); if (g?.conflicto) { await new Promise((z) => setTimeout(z, 60 + Math.random() * 200)); continue; } d.version = g.version; }
       despues(notificar(r.ops.filter((o: F) => o.t === "avisos" && o.push).map((o: F) => { const { cat, ...m } = notificacion(o.v); return { id: o.v.persona_id, cat, m }; })));
+      if (r.ops.some((o: F) => ["cambios", "incidencias", "firmas"].includes(o.t))) despues(archivar(rpc, yo.unidad_id));
       return { ...r.extra, estado: await todo(yo, d) };
     }
     throw new Aviso("Hay mucha gente guardando a la vez. Inténtalo de nuevo.", 409);
