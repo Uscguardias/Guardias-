@@ -1170,8 +1170,9 @@ function seccionPresentes(hoy){
 }
 function verSub(){ [['inc-t','inc-s'],['sol-t','sol-s']].forEach(([t,sub])=>{ const a=document.getElementById(t), b=document.getElementById(sub); if(a&&b) b.closest('label').hidden=a.value!=='permiso'; }); }
 // Vacaciones: se eligen los días hábiles y la app calcula en qué día acaban (o al revés si se cambia «Hasta»)
-function verHabiles(cual){ ['sol','inc'].forEach(p=>{ const g=k=>document.getElementById(p+'-'+k), o=g('hab'); if(!o) return; const vac=g('t').value==='vacaciones', de=g('d').value; g('k').closest('label').hidden=!vac; o.style.color=''; if(!vac||!de){ o.textContent=''; return; }
-  if(cual===p+'-h'&&g('h').value>=de) g('k').value=Math.max(1,diasHabiles(de,g('h').value,fest())); else if(cual===p+'-k'||cual===p+'-d'||cual===p+'-t'||!g('h').value) g('h').value=finHabil(de,g('k').value,fest());
+const vacAntes={};
+function verHabiles(cual){ ['sol','inc'].forEach(p=>{ const g=k=>document.getElementById(p+'-'+k), o=g('hab'); if(!o) return; const vac=g('t').value==='vacaciones', de=g('d').value; g('k').closest('label').hidden=!vac; o.style.color=''; if(!vac||!de){ o.textContent=''; if(g('h').dataset.auto||cual===p+'-t'&&vacAntes[p]){ g('h').value=''; delete g('h').dataset.auto; } vacAntes[p]=false; return; } vacAntes[p]=true;
+  if(cual===p+'-h'&&g('h').value>=de) { g('k').value=Math.max(1,diasHabiles(de,g('h').value,fest())); delete g('h').dataset.auto; } else if(cual===p+'-k'||cual===p+'-d'||cual===p+'-t'||!g('h').value){ g('h').value=finHabil(de,g('k').value,fest()); g('h').dataset.auto='1'; }
   const ha=g('h').value, e=ha<de?'La fecha final es anterior a la inicial.':errorVacaciones(de,ha,fest()); o.textContent=e||'Son '+habilesTxt(de,ha)+': del '+diaTxt(de)+' al '+diaTxt(ha)+', incluido.'; if(e) o.style.color='var(--danger)'; }); }
 document.addEventListener('change',e=>{ if(/^(sol|inc)-[tdhk]$/.test(e.target.id)) verHabiles(e.target.id);
   if(e.target.id==='ord-desde'){ S.ordDesde=e.target.value; rerender(); }
