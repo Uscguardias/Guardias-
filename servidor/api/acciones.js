@@ -126,8 +126,9 @@ function revisarAfectados(C,ps){
   const m=motorServidor(C,ps), h=hoy(); let hecho=false;
   const aplicado=function(sw,d){ if(esNuc(sw)){ const n=m.nucleoOf(d); return !!(n&&n.aplicados.indexOf(sw.id)>=0); } if(esImag(sw)) return m.imagOf(d).aplicados.indexOf(sw.id)>=0; const f=m.finalOf(d); return !!(f&&f.aplicados.indexOf(sw.id)>=0); };
   const lista=function(sw,d){ if(esNuc(sw)){ const n=m.nucleoOf(d); return n?n.lista:null; } if(esImag(sw)) return m.imagOf(d).lista; const f=m.finalOf(d); return f?f.fin:null; };
+  const vistos={};
   leerCam().forEach(function(c){
-    if(c.anulado||c.fecha<h) return;
+    if(c.anulado||c.fecha<h||vistos[c.id]) return;
     if(c.grupo&&esParte(c)&&c.estado!=='firmado') return;
     let mal=false;
     if(c.estado==='firmado') mal=!aplicado(c,c.fecha)||(c.vuelta&&c.vuelta>=h&&!aplicado(c,c.vuelta));
@@ -137,24 +138,46 @@ function revisarAfectados(C,ps){
     const txt=(esParte(c)?'el cambio de '+nomServ(c)+' entre ':'el cambio entre ')+nom(ps,c.de)+' y '+nom(ps,c.a)+' del '+fmtCorto(c.fecha)+(c.vuelta?' (devolución el '+fmtCorto(c.vuelta)+')':'');
     if(c.estado==='firmado'){ c._raw.Anulado='SI'; c._raw.AnuladoEn=ahora(); c._raw.AnuladoPor='auto'; }
     else { c._raw.Estado='cancelado'; c._raw.FirmadoEn=ahora(); }
-    guardarObj('Cambios',c._raw);
+    guardarObj('Cambios',c._raw); if(c.grupo&&c.estado==='pendiente') cancelarGrupo(c.grupo,c.id);
     registro('','Cambio anulado (cuadrante reordenado)','Se anula '+txt+': con el cuadrante reordenado ya no encaja.',c.fecha,c.id);
-    [c.de,c.a].forEach(function(id){ avisar(id,'Se ha anulado tu cambio de '+nomServ(c)+' del '+fmtCorto(c.fecha),'El cuadrante se ha reordenado y '+txt+' ya no encaja, así que se ha anulado. Revisa tus próximas guardias en la app y, si hace falta, pide el cambio de nuevo.'); });
+    if(c.estado==='firmado'){ const l=anularPartes(c,'auto'); l.forEach(function(x){ vistos[x.id]=1; }); avisarAnulado(c,l,ps,'','El cuadrante se ha reordenado y ya no encaja: se ha anulado'); }
+    else avisarPartes(c.grupo?partesDe(c):[c],ps,'',function(id,x){ return ['Cancelado: '+nomServ(x)+' del '+fmtCorto(x.fecha),'El cuadrante se ha reordenado y se cancela la petición de '+peticion(ps,x,id)+', porque ya no encaja. Si hace falta, se puede pedir de nuevo.']; });
     hecho=true;
   });
   if(hecho) bump();
 }
 // ---------- cambio de guardia con imaginarias asociadas ----------
 // Cada parte la firma quien la recibe; cuando están todas, se firman a la vez. Si alguien rechaza, se cancela todo.
-function cancelarGrupo(g,ps,menos){
-  leerCam().filter(function(x){return x.grupo===g&&(x.estado==='pendiente'||x.estado==='aceptado');}).forEach(function(x){
-    if(menos&&x.id===menos) return; x._raw.Estado='cancelado'; x._raw.FirmadoEn=ahora(); guardarObj('Cambios',x._raw);
-    [x.de,x.a].forEach(function(id){ avisar(id,'Cancelado: cambio del '+fmtCorto(x.fecha),'Se ha cancelado la solicitud de cambio de '+nomServ(x)+' del '+fmtLargo(x.fecha)+' entre '+nom(ps,x.de)+' y '+nom(ps,x.a)+', porque alguien ha rechazado una parte del cambio o se ha cancelado.'); }); });
+function elServ(c){ return esNuc(c)?'el núcleo de reacción':esImag(c)?'la imaginaria':'la guardia'; }
+function partesDe(c){ return c.grupo?leerCam().filter(function(x){return x.grupo===c.grupo;}):[c]; }
+function principal(l){ return l.find(function(x){return !esParte(x);})||l[0]; }
+// Lo que se le pidió a una persona, contado desde su lado: «que hicieras la guardia del… de…»
+function peticion(ps,x,id){ const v=x.vuelta?fmtLargo(x.vuelta):'';
+  return x.a===id?'que hicieras '+elServ(x)+' del '+fmtLargo(x.fecha)+' de '+nom(ps,x.de)+(v?' a cambio de la tuya del '+v:''):'que '+nom(ps,x.a)+' hiciera tu '+nomServ(x)+' del '+fmtLargo(x.fecha)+(v?' a cambio de la suya del '+v:''); }
+// Un solo aviso por persona para todo el cambio, con la parte que le toca. fn(id, su parte, el cambio de guardia) devuelve [asunto, texto]
+function avisarPartes(l,ps,menos,fn){
+  const g=principal(l), ids=[]; [g].concat(l).forEach(function(x){ [x.de,x.a].forEach(function(id){ if(ids.indexOf(id)<0) ids.push(id); }); });
+  ids.forEach(function(id){ if(id===menos) return; const suya=g.de===id||g.a===id?g:l.find(function(x){return x.a===id||x.de===id;}), t=fn(id,suya,g); avisar(id,t[0],t[1]); });
+}
+function avisarCancelado(l,ps,yo){ avisarPartes(l,ps,yo.id,function(id,x,g){
+  return ['Cancelado: '+nomServ(x)+' del '+fmtCorto(x.fecha), yo.nombre+' ha cancelado la petición de '+peticion(ps,x,id)+'.'+(x!==g?' Hacía falta para el cambio de guardia de '+nom(ps,g.de)+' y '+nom(ps,g.a)+' del '+fmtCorto(g.fecha)+'.':'')+' El cuadrante se queda como estaba.']; }); }
+function avisarRechazado(l,ps,yo,c){ avisarPartes(l,ps,yo.id,function(id,x,g){
+  if(id===(g.autor||g.de)) return ['Han rechazado tu cambio del '+fmtCorto(g.fecha), c===g||c.id===g.id?yo.nombre+' no puede hacer tu '+nomServ(g)+' del '+fmtLargo(g.fecha)+'. Puedes pedírselo a otra persona.'
+    :yo.nombre+' no puede hacer '+elServ(c)+' del '+fmtLargo(c.fecha)+' de '+nom(ps,c.de)+', que hacía falta para tu cambio de guardia del '+fmtCorto(g.fecha)+' con '+nom(ps,g.a)+'. Se cancela el cambio entero.'];
+  return ['Cancelado: '+nomServ(x)+' del '+fmtCorto(x.fecha), yo.nombre+' ha rechazado su parte, así que se cancela la petición de '+peticion(ps,x,id)+'. El cuadrante se queda como estaba.']; }); }
+// Al anular una guardia cambiada se anulan también las imaginarias y núcleos que se cambiaron por ella (los de hoy en adelante)
+function anularPartes(c,por){ if(!c.grupo||esParte(c)) return []; const l=partesDe(c).filter(function(x){return x.id!==c.id&&x.estado==='firmado'&&!x.anulado&&x.fecha>=hoy();}); l.forEach(function(x){ x._raw.Anulado='SI'; x._raw.AnuladoEn=ahora(); x._raw.AnuladoPor=por; guardarObj('Cambios',x._raw); }); return l; }
+function avisarAnulado(c,l,ps,menos,quien){ avisarPartes([c].concat(l),ps,menos,function(id,x){
+  return ['Se ha anulado tu cambio de '+nomServ(x)+' del '+fmtCorto(x.fecha), x.id===c.id?quien+' el cambio de '+nomServ(c)+' del '+fmtLargo(c.fecha)+(c.vuelta?' y el '+fmtLargo(c.vuelta):'')+' entre '+nom(ps,c.de)+' y '+nom(ps,c.a)+'. Vuelve a quedar como estaba'+(l.length?', también '+l.map(function(z){return elServ(z)+' del '+fmtCorto(z.fecha);}).join(' y '):'')+'.'
+    :quien+' el cambio de guardia de '+nom(ps,c.de)+' y '+nom(ps,c.a)+' del '+fmtCorto(c.fecha)+', así que '+elServ(x)+' del '+fmtLargo(x.fecha)+' vuelve a ser de '+nom(ps,x.de)+'.']; }); }
+function cancelarGrupo(g,menos){
+  leerCam().filter(function(x){return x.grupo===g&&(x.estado==='pendiente'||x.estado==='aceptado'||x.estado==='espera');}).forEach(function(x){
+    if(menos&&x.id===menos) return; x._raw.Estado='cancelado'; x._raw.FirmadoEn=ahora(); guardarObj('Cambios',x._raw); });
 }
 function responderGrupo(c,P,yo,C,ps,fin,firmaValida){
   if(!P.aceptar){
     c._raw.Estado='rechazado'; c._raw.FirmadoEn=ahora(); guardarObj('Cambios',c._raw);
-    cancelarGrupo(c.grupo,ps,c.id);
+    cancelarGrupo(c.grupo,c.id); avisarRechazado(partesDe(c),ps,yo,c);
     registro(yo.id,'Cambio rechazado',yo.nombre+' rechaza hacer '+(esParte(c)?'el '+nomServ(c).replace('imaginaria','servicio de imaginaria'):'la guardia')+' del '+fmtCorto(c.fecha)+' de '+nom(ps,c.de)+'. Se cancela todo el cambio.',c.fecha,c.id);
     bump(); return fin();
   }
@@ -168,21 +191,21 @@ function responderGrupo(c,P,yo,C,ps,fin,firmaValida){
     if(x.de===yo.id&&!fs.some(function(f){return f.Rol==='de';})) anadir('Firmas',[x.id,'de',f2,ahora()]);
     if(x.a===yo.id&&x.estado==='pendiente'){ anadir('Firmas',[x.id,'a',f2,ahora()]); x._raw.Estado='aceptado'; x._raw.FirmadoEn=ahora(); guardarObj('Cambios',x._raw); } });
   registro(yo.id,'Parte del cambio firmada',yo.nombre+' acepta y firma hacer '+(esParte(c)?'el '+nomServ(c)+' del '+fmtCorto(c.fecha)+' en lugar de '+nom(ps,c.de):'la guardia del '+fmtCorto(c.fecha)+' de '+nom(ps,c.de))+'.',c.fecha,c.id);
-  cerrarGrupo(c.grupo,C,ps);
+  cerrarGrupo(c.grupo,C,ps,yo);
   bump(); return fin();
 }
 // Si ya han firmado todos, se comprueba todo junto y se aplica
-function cerrarGrupo(g,C,ps){
+function cerrarGrupo(g,C,ps,yo){
   const partes=leerCam().filter(function(x){return x.grupo===g;}), gu=partes.find(function(x){return !esParte(x);});
   if(!gu||partes.some(function(x){return x.estado!=='aceptado';})) return false;
   const m=motorServidor(C,ps), f=m.finalOf(gu.fecha);
-  const fallo=function(t){ partes.forEach(function(x){ x._raw.Estado='cancelado'; guardarObj('Cambios',x._raw); [x.de,x.a].forEach(function(id){ avisar(id,'No se ha podido aplicar el cambio del '+fmtCorto(gu.fecha),t); }); }); registro('','Cambio cancelado','No se ha podido aplicar el cambio de '+nom(ps,gu.de)+' y '+nom(ps,gu.a)+' del '+fmtCorto(gu.fecha)+': '+t,gu.fecha,gu.id); return false; };
+  const fallo=function(t){ partes.forEach(function(x){ x._raw.Estado='cancelado'; guardarObj('Cambios',x._raw); }); avisarPartes(partes,ps,'',function(id,x){ return ['No se ha podido aplicar el cambio del '+fmtCorto(x.fecha),t]; }); registro('','Cambio cancelado','No se ha podido aplicar el cambio de '+nom(ps,gu.de)+' y '+nom(ps,gu.a)+' del '+fmtCorto(gu.fecha)+': '+t,gu.fecha,gu.id); return false; };
   if(!f||f.fin.indexOf(gu.de)<0||f.fin.indexOf(gu.a)>=0) return fallo('El cuadrante ha cambiado ese día mientras se firmaba.');
   const st=estadoMotor(C,ps), sws=partes.map(function(x){return {id:x.id,tipo:x.tipo,fecha:x.fecha,de:x.de,a:x.a,vuelta:x.vuelta};});
   const restoN=problemasNucleoNuevos(st,sws,hoy()); if(restoN.length) return fallo('El núcleo de reacción ya no cuadra ('+restoN.map(function(p){return nom(ps,p.id)+' el '+fmtCorto(p.dia)+': '+p.motivo;}).join('; ')+'). Hay que pedirlo de nuevo.');
   const resto=problemasImagNuevos(st,sws,hoy()); if(resto.length) return fallo('Las imaginarias ya no cuadran ('+resto.map(function(p){return nom(ps,p.id)+' el '+fmtCorto(p.dia)+': '+p.motivo;}).join('; ')+'). Hay que pedirlo de nuevo.');
   const so=solape(C,ps,gu);
-  partes.forEach(function(x){ x._raw.Estado=so?'espera':'firmado'; x._raw.FirmadoEn=ahora(); if(x.id===gu.id) x._raw.Espera=so?JSON.stringify(so):''; guardarObj('Cambios',x._raw); encolar('cambioFirmado',{id:x.id}); });
+  partes.forEach(function(x){ x._raw.Estado=so?'espera':'firmado'; x._raw.FirmadoEn=ahora(); if(x.id===gu.id) x._raw.Espera=so?JSON.stringify(so):''; guardarObj('Cambios',x._raw); }); encolar('cambioFirmado',{id:gu.id,menos:yo.id});
   registro('',so?'Cambio firmado (en espera)':'Cambio firmado','Firmado por todos el cambio: '+nom(ps,gu.a)+' hace la guardia del '+fmtCorto(gu.fecha)+' de '+nom(ps,gu.de)+(gu.vuelta?' y '+nom(ps,gu.de)+' la del '+fmtCorto(gu.vuelta):'')+'; '+partes.filter(esParte).map(function(x){return nom(ps,x.a)+' hace '+(esNuc(x)?'el núcleo de reacción':'la imaginaria')+' del '+fmtCorto(x.fecha)+' en lugar de '+nom(ps,x.de);}).join('; ')+'.'+(so?' En espera: '+textoSolape(ps,so)+'.':''),gu.fecha,gu.id);
   return true;
 }
@@ -201,6 +224,7 @@ function revisarEspera(C,ps){
     c._raw.Estado='firmado'; c._raw.Enlace=enl; guardarObj('Cambios',c._raw);
     if(c.grupo) leerCam().filter(function(x){return x.grupo===c.grupo&&esParte(x)&&x.estado==='espera';}).forEach(function(x){ x._raw.Estado='firmado'; guardarObj('Cambios',x._raw); });
     registro('','Cambio en espera aplicado','Se aplica el cambio de '+nom(ps,c.de)+' y '+nom(ps,c.a)+' del '+fmtCorto(c.fecha)+(c.vuelta?' (devolución el '+fmtCorto(c.vuelta)+')':'')+': ya no hay guardias seguidas.'+(enl?' Queda como cambio triple.':''),c.fecha,c.id);
+    avisarPartes(partesDe(c),ps,'',function(id,x){ return ['Ya está en vigor el cambio del '+fmtCorto(x.fecha),'Estaba en espera y ya se ha aplicado: '+nom(ps,x.a)+' hace '+elServ(x)+' del '+fmtLargo(x.fecha)+' de '+nom(ps,x.de)+(x.vuelta?' y '+nom(ps,x.de)+' la del '+fmtLargo(x.vuelta):'')+'.']; });
     hecho=true;
   });
   if(hecho) bump();
@@ -366,7 +390,7 @@ function accionAut(a,P,yoId){
         const err=errorCambioNucleo(motorServidor(C,ps),c,function(id){return nom(ps,id);}); if(err) throw new Error(err+' La solicitud no se puede aceptar.');
         anadir('Firmas',[c.id,'a',f2,ahora()]);
         c._raw.Estado='firmado'; c._raw.FirmadoEn=ahora(); guardarObj('Cambios',c._raw);
-        encolar('cambioFirmado',{id:c.id});
+        encolar('cambioFirmado',{id:c.id,menos:yo.id});
         registro(yo.id,'Cambio de núcleo firmado',nom(ps,c.de)+' y '+yo.nombre+' firman el cambio: '+yo.nombre+' hace el núcleo de reacción del '+fmtCorto(c.fecha)+'.',c.fecha,c.id);
         bump(); return fin();
       }
@@ -374,7 +398,7 @@ function accionAut(a,P,yoId){
         const err=errorCambioImag(motorServidor(C,ps),c,function(id){return nom(ps,id);}); if(err) throw new Error(err+' La solicitud no se puede aceptar.');
         anadir('Firmas',[c.id,'a',f2,ahora()]);
         c._raw.Estado='firmado'; c._raw.FirmadoEn=ahora(); guardarObj('Cambios',c._raw);
-        encolar('cambioFirmado',{id:c.id});
+        encolar('cambioFirmado',{id:c.id,menos:yo.id});
         registro(yo.id,'Cambio de imaginaria firmado',nom(ps,c.de)+' y '+yo.nombre+' firman el cambio: '+yo.nombre+' hace la imaginaria del '+fmtCorto(c.fecha)+(c.vuelta?' y '+nom(ps,c.de)+' la del '+fmtCorto(c.vuelta):'')+'.',c.fecha,c.id);
         bump(); return fin();
       }
@@ -388,7 +412,7 @@ function accionAut(a,P,yoId){
       const so=solape(C,ps,c);
       anadir('Firmas',[c.id,'a',f2,ahora()]);
       c._raw.Estado=so?'espera':'firmado'; c._raw.FirmadoEn=ahora(); c._raw.Espera=so?JSON.stringify(so):''; guardarObj('Cambios',c._raw);
-      encolar('cambioFirmado',{id:c.id});
+      encolar('cambioFirmado',{id:c.id,menos:yo.id});
       registro(yo.id,so?'Cambio firmado (en espera)':'Cambio firmado',nom(ps,c.de)+' y '+yo.nombre+' firman el cambio: '+yo.nombre+' hace la guardia del '+fmtCorto(c.fecha)+(c.vuelta?' y '+nom(ps,c.de)+' la del '+fmtCorto(c.vuelta):'')+'.'+(so?' En espera: '+textoSolape(ps,so)+'.':''),c.fecha,c.id);
       bump(); return fin();
     }
@@ -397,10 +421,10 @@ function accionAut(a,P,yoId){
       const mc=M&&opcionesDe(yo,C).indexOf('cambios')>=0;
       if(c.estado==='espera'){ if(c.de!==yo.id&&c.a!==yo.id&&!mc) throw new Error('Solo los dos interesados o un Master pueden cancelarlo.'); }
       else { if(c.de!==yo.id&&c.autor!==yo.id&&!mc) throw new Error('Solo quien la pidió puede cancelarla.'); if(c.estado!=='pendiente'&&c.estado!=='aceptado') throw new Error('Solo se pueden cancelar solicitudes pendientes.'); }
-      if(c.grupo){ cancelarGrupo(c.grupo,ps); registro(yo.id,'Solicitud cancelada',yo.nombre+' cancela la solicitud de cambio del '+fmtCorto(c.fecha)+' y las imaginarias que iban con ella.',c.fecha,c.id); bump(); return fin(); }
+      if(c.grupo){ const l=partesDe(c); cancelarGrupo(c.grupo); avisarCancelado(l,ps,yo); registro(yo.id,'Solicitud cancelada',yo.nombre+' cancela la solicitud de cambio del '+fmtCorto(c.fecha)+' y las imaginarias que iban con ella.',c.fecha,c.id); bump(); return fin(); }
       c._raw.Estado='cancelado'; c._raw.FirmadoEn=ahora(); guardarObj('Cambios',c._raw);
       registro(yo.id,'Solicitud cancelada',yo.nombre+' cancela la solicitud de cambio del '+fmtCorto(c.fecha)+' ('+nom(ps,c.de)+' → '+nom(ps,c.a)+').',c.fecha,c.id);
-      [c.de,c.a].forEach(function(id){ if(id!==yo.id) avisar(id,'Cancelado: cambio del '+fmtCorto(c.fecha),yo.nombre+' ha cancelado el cambio de '+nomServ(c)+' del '+fmtLargo(c.fecha)+' entre '+nom(ps,c.de)+' y '+nom(ps,c.a)+'.'); });
+      avisarCancelado([c],ps,yo);
       bump(); return fin();
     }
     case 'cambioMaster': {
@@ -448,7 +472,7 @@ function accionAut(a,P,yoId){
       if(c.anulado) return fin();
       c._raw.Anulado='SI'; c._raw.AnuladoEn=ahora(); c._raw.AnuladoPor=yo.id; guardarObj('Cambios',c._raw);
       registro(yo.id,'Cambio anulado',yo.nombre+' anula el cambio del '+fmtCorto(c.fecha)+' ('+nom(ps,c.de)+' → '+nom(ps,c.a)+')',c.fecha,c.id);
-      [c.de,c.a].forEach(function(id){ if(id!==yo.id) avisar(id,'Se ha anulado tu cambio del '+fmtCorto(c.fecha),yo.nombre+' (Master) ha anulado el cambio de '+nomServ(c)+' del '+fmtLargo(c.fecha)+' entre '+nom(ps,c.de)+' y '+nom(ps,c.a)+'. Vuelve a quedar como estaba.'); });
+      avisarAnulado(c,anularPartes(c,yo.id),ps,yo.id,yo.nombre+' (Master) ha anulado');
       bump(); return fin();
     }
     // ----- incidencias y solicitudes -----
@@ -674,4 +698,4 @@ function accionAut(a,P,yoId){
 }
 
 export const usar=(h,f)=>{ const antes=H; H=h; try{ return f(); } finally{ H=antes; } };
-export {accionAut,estado,mantener,personas,cfg,motorServidor,leerCam,leerInc,nom,fmtCorto,fmtLargo,txtTipo,descInc,rango,registro,avisar,opcionesDe,puedeMaster,COLS,setCfg,cortarOrden,filaPersona,escribir,leer,enCuadrante,etiquetaInc};
+export {elServ,partesDe,esParte,accionAut,estado,mantener,personas,cfg,motorServidor,leerCam,leerInc,nom,fmtCorto,fmtLargo,txtTipo,descInc,rango,registro,avisar,opcionesDe,puedeMaster,COLS,setCfg,cortarOrden,filaPersona,escribir,leer,enCuadrante,etiquetaInc};

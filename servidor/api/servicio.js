@@ -1,5 +1,5 @@
 // Une la base de datos con las reglas: monta los cuadrantes de la unidad, ejecuta una acción y devuelve los cambios que hay que guardar.
-import {asegurarNucleoFijo,usar,accionAut,estado,mantener,motorServidor,personas,cfg,leerCam,nom,fmtCorto,fmtLargo,txtTipo,descInc,leerInc,rango,registro,nuevoId,opcionesDe,puedeMaster,COLS,FUNCIONES,activa,ponerSistema,ponerFuncion,cortarOrden,filaPersona,escribir,leer,enCuadrante} from "./acciones.js";
+import {elServ,partesDe,esParte,asegurarNucleoFijo,usar,accionAut,estado,mantener,motorServidor,personas,cfg,leerCam,nom,fmtCorto,fmtLargo,txtTipo,descInc,leerInc,rango,registro,nuevoId,opcionesDe,puedeMaster,COLS,FUNCIONES,activa,ponerSistema,ponerFuncion,cortarOrden,filaPersona,escribir,leer,enCuadrante} from "./acciones.js";
 import {crearMotor,diasHabiles,normSistema,dividirCuadrante,equiposCiclo,repartirEquipos,porTurnoCiclo} from "./motor.js";
 const D=crearMotor({}).D, PK={personas:['id'],cuadrantes:['id'],cuadrante_miembros:['cuadrante_id','persona_id'],orden_historico:['cuadrante_id','hasta'],sistemas:['cuadrante_id','desde'],permisos:['persona_id','cuadrante_id'],incidencias:['id'],ediciones:['cuadrante_id','fecha'],cambios:['id'],firmas:['cambio_id','rol'],coberturas:['id'],bloqueos:['cuadrante_id','mes'],sorteos:['cuadrante_id','fecha'],actividades:['id'],actividad_personas:['actividad_id','persona_id'],registro:['id'],avisos:['id']};
 const ORDEN=Object.keys(PK), clon=x=>JSON.parse(JSON.stringify(x));
@@ -58,9 +58,12 @@ function diferencias(db,q,antes,H){
 function avisosDe(H,db){ if(!usar(H,()=>activa('avisos'))) return []; return usar(H,()=>{ const ps=personas(), out=[], pon=(id,asunto,texto)=>{ if(id&&db.personas.some(p=>p.id===id)) out.push({t:'avisos',op:'up',push:activa('push'),v:{id:nuevoId('v'),persona_id:id,asunto,texto,creado:H.ahora,leido:false}}); };
   for(const c of H.cola){ if(c.tipo==='aviso'){ pon(c.id,c.asunto,c.texto); continue; }
     if(c.tipo==='solicitud'){ const i=leerInc().find(x=>x.id===c.id); if(!i) continue; if(c.que==='solicitada') ps.filter(p=>p.id!==i.miembroId&&puedeMaster(p,cfg())&&opcionesDe(p,cfg()).includes('aprobar')).forEach(p=>pon(p.id,'Solicitud por aprobar',nom(ps,i.miembroId)+' pide '+descInc(i)+': '+rango(i)+'.')); else pon(i.miembroId,'Solicitud '+c.que,'Tu solicitud de '+descInc(i)+' ('+rango(i)+') ha sido '+c.que+'.'); continue; }
-    const x=leerCam().find(z=>z.id===c.id); if(!x) continue; const dev=x.vuelta?' A cambio, '+nom(ps,x.de)+' hará la del '+fmtLargo(x.vuelta)+'.':'';
-    if(c.tipo==='cambioPendiente') pon(x.a,txtTipo('Te piden un cambio de guardia',x),txtTipo(nom(ps,x.de)+' te pide que hagas su guardia del ',x)+fmtLargo(x.fecha)+'.'+dev+' Ábrela en Peticiones para aceptarla o rechazarla.');
-    if(c.tipo==='cambioFirmado') [x.de,x.a].forEach(p=>pon(p,x.estado==='espera'?'Cambio firmado, en espera':'Cambio firmado',txtTipo(nom(ps,x.a)+' hace la guardia del ',x)+fmtLargo(x.fecha)+' de '+nom(ps,x.de)+'.'+dev)); }
+    const x0=leerCam().find(z=>z.id===c.id); if(!x0) continue; const l=partesDe(x0), x=l.find(z=>z.id===x0.id), g=l.find(z=>!esParte(z))||x, dev=x.vuelta?' A cambio, '+nom(ps,x.de)+' hará la del '+fmtLargo(x.vuelta)+'.':'', abre=' Ábrela en Peticiones para aceptarla o rechazarla.';
+    if(c.tipo==='cambioPendiente'){ const pide=nom(ps,x.autor||x.de), otras=x===g?l.filter(z=>z!==x&&(z.a===x.a||z.de===x.a)):[];
+      if(x!==g) pon(x.a,txtTipo('Te piden un cambio de guardia',x)+' el '+fmtCorto(x.fecha),pide+' te pide que hagas '+elServ(x)+' del '+fmtLargo(x.fecha)+' en lugar de '+nom(ps,x.de)+'. Hace falta para su cambio de guardia del '+fmtCorto(g.fecha)+' con '+nom(ps,g.a)+' y solo se hará si firman todos.'+abre);
+      else pon(x.a,txtTipo('Te piden un cambio de guardia',x)+' el '+fmtCorto(x.fecha),txtTipo(nom(ps,x.de)+' te pide que hagas su guardia del ',x)+fmtLargo(x.fecha)+'.'+dev+otras.map(z=>' Incluye que '+(z.a===x.a?'hagas '+elServ(z)+' del '+fmtCorto(z.fecha)+' en lugar de '+nom(ps,z.de):nom(ps,z.a)+' haga tu '+elServ(z).replace(/^(la|el) /,'')+' del '+fmtCorto(z.fecha))+'.').join('')+abre); }
+    if(c.tipo==='cambioFirmado'){ const frase=z=>nom(ps,z.a)+' hace '+elServ(z)+' del '+fmtLargo(z.fecha)+' de '+nom(ps,z.de)+'.'+(z.vuelta?' A cambio, '+nom(ps,z.de)+' hará la del '+fmtLargo(z.vuelta)+'.':'');
+      [...new Set([g.de,g.a,...l.flatMap(z=>[z.de,z.a])])].filter(p=>p!==c.menos).forEach(p=>{ const m=p===g.de||p===g.a?[g,...l.filter(z=>z!==g)]:l.filter(z=>z.de===p||z.a===p); pon(p,(g.estado==='espera'?'Cambio firmado, en espera: ':'Cambio firmado: ')+(esParte(m[0])?elServ(m[0]).replace(/^(la|el) /,''):'guardia')+' del '+fmtCorto(m[0].fecha),m.map(frase).join(' ')+(g.estado==='espera'?' No se aplica todavía: antes hay que resolver dos guardias seguidas. Mira el motivo en Peticiones.':'')); }); } }
   return out; }); }
 // Actividades de la sección: por qué alguien no puede ir, mirando todos sus cuadrantes
 const hn=t=>+t.slice(0,2)+t.slice(3,5)/60;
@@ -144,7 +147,7 @@ export function notificacion(v){ const a=v.asunto, c=v.texto.split('\n\n')[0];
   if(/^Solicitud /.test(a)) return {cat:'peticiones',ir:'solicitudes',t:'Tu petición ha sido '+a.slice(10),c:'Mira el detalle en la app.'};
   if(/^(Te han registrado|Han modificado)/.test(a)) return {cat:'peticiones',ir:'hoy',t:'Cambio en tus días',c:'Mira el detalle en la app.'};
   if(/^No se ha podido/.test(a)) return {cat:'cambios',ir:'solicitudes',t:a,c:'Mira el motivo en la app.'};
-  if(/^(Te piden|Cambio firmado|Han rechazado|Se ha anulado|Cancelado)/.test(a)) return {cat:'cambios',ir:'solicitudes',t:a,c:c.replace(/ Ábrela en Peticiones.*$/,'')};
+  if(/^(Te piden|Cambio firmado|Han rechazado|Se ha anulado|Cancelado|Ya está en vigor)/.test(a)) return {cat:'cambios',ir:'solicitudes',t:a,c:c.replace(/ Ábrela en Peticiones.*$/,'')};
   return {cat:'cuadrante',ir:'hoy',t:a,c}; }
 // Servicios y actividades de una persona un día, para el recordatorio. Solo cuentan los cuadrantes con las notificaciones encendidas
 function serviciosDe(db,ctx,id,d){ const o=[], h=x=>x.replace(/^0/,''), D7=['domingo','lunes','martes','miércoles','jueves','viernes','sábado'];
