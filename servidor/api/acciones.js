@@ -1,6 +1,6 @@
 // Reglas de la app, llevadas desde la versión de Apps Script. Trabajan sobre una copia en memoria de un cuadrante (H)
 // y son síncronas; index.ts guarda después los cambios de una sola vez.
-import {crearMotor,motorCon,problemasImagNuevos,problemaImagCambio,problemasNucleoNuevos,errorCambioNucleo,errorCambioImag,etiquetaInc,PERMISOS} from "./motor.js";
+import {crearMotor,motorCon,problemasImagNuevos,problemaImagCambio,problemasNucleoNuevos,errorCambioNucleo,errorCambioImag,etiquetaInc,errorVacaciones,PERMISOS} from "./motor.js";
 let H=null, fila=1;
 const COLS={Personas:['Id','Nombre','PIN','Orden','Master','Email','Visto','Permisos','Telefono','Visible'],Config:['Clave','Valor'],Incidencias:['Id','IntegranteId','Tipo','Desde','Hasta','Nota','Creado','Autor','Estado','ResueltoPor','ResueltoEn','Subtipo'],Ediciones:['Fecha','Miembros','Autor','EditadoEn','Motivo'],
   Cambios:['Id','Fecha','De','A','Vuelta','Creado','Autor','Anulado','AnuladoEn','AnuladoPor','Estado','FirmadoEn','PdfId','Espera','Enlace','Tipo','Grupo'],Firmas:['CambioId','Rol','Firma','Fecha'],Registro:['Fecha','AutorId','Tipo','Texto','Dia','Ref'],Bloqueos:['Mes','Datos','Autor','Fecha'],Coberturas:['Id','Fecha','Ausente','Cubre','Motivo','Autor','Creado'],OrdenHist:['Hasta','Orden','Autor','Fecha'],Sorteos:['Fecha','Orden','Autor','Creado']};
@@ -37,7 +37,7 @@ export function ponerFuncion(k,v){ if(!FUNCIONES[k]) throw new Error('Función n
   if(k==='imaginaria'||k==='navidad'){ if(activa(k)!==v) ponerSistema({[k]:v},H.hoy); return; }
   if(k==='nucleo'){ const n=JSON.parse(cfg().Nucleo||'null'); if(!n){ if(v) throw new Error('Para activar el núcleo, pon antes sus fechas en «Núcleo de reacción».'); return; } n.activo=v; setCfg('Nucleo',JSON.stringify(n)); asegurarNucleoFijo(); return; }
   const f=JSON.parse(cfg().Funciones||'{}'); f[k]=v; setCfg('Funciones',JSON.stringify(f)); }
-function mantener(){ const ps=personas(), C=cfg(); revisarEspera(C,ps); revisarAfectados(C,ps); }
+function mantener(){ const ps=personas(), C=cfg(); revisarEspera(C,ps); revisarAfectados(C,ps); eximirAusentes(C,ps); }
 function leerSorteos(){ const o={}; leer('Sorteos').forEach(function(r){ try{ o[r.Fecha]={orden:JSON.parse(r.Orden),autor:r.Autor,creado:r.Creado}; }catch(_){} }); return o; }
 // Sorteos que puede ver esta persona: los de sus guardias (y todos el propietario)
 function sorteosPara(p,C,ps){
@@ -129,6 +129,12 @@ function revisarAfectados(C,ps){
   const vistos={};
   leerCam().forEach(function(c){
     if(c.anulado||c.fecha<h||vistos[c.id]) return;
+    // con vacaciones, permiso o baja aprobados no se hace la guardia de otro: el cambio se anula o la petición se cancela
+    const sinDia=ausenteEnCambio(m,c); if(sinDia){ const mot=nom(ps,sinDia.id)+' está de '+sinDia.t+' el '+fmtCorto(sinDia.d), ls=partesDe(c);
+      if(c.estado==='firmado'||c.estado==='espera'){ if(esParte(c)) return; c._raw.Anulado='SI'; c._raw.AnuladoEn=ahora(); c._raw.AnuladoPor='auto'; guardarObj('Cambios',c._raw); const l=anularPartes(c,'auto'); l.concat(c).forEach(function(x){ vistos[x.id]=1; }); avisarAnulado(c,l,ps,'',mot+': se ha anulado'); }
+      else if(c.estado==='pendiente'||c.estado==='aceptado'){ ls.forEach(function(x){ vistos[x.id]=1; }); c._raw.Estado='cancelado'; c._raw.FirmadoEn=ahora(); guardarObj('Cambios',c._raw); if(c.grupo) cancelarGrupo(c.grupo,c.id); avisarPartes(ls,ps,'',function(id,x){ return ['Cancelado: '+nomServ(x)+' del '+fmtCorto(x.fecha),mot+', así que se cancela la petición de '+peticion(ps,x,id)+'.']; }); }
+      else return;
+      registro('','Cambio anulado (ausencia)',mot+': se anula el cambio de '+nomServ(c)+' de '+nom(ps,c.de)+' y '+nom(ps,c.a)+' del '+fmtCorto(c.fecha)+'.',c.fecha,c.id); hecho=true; return; }
     if(c.grupo&&esParte(c)&&c.estado!=='firmado') return;
     let mal=false;
     if(c.estado==='firmado') mal=!aplicado(c,c.fecha)||(c.vuelta&&c.vuelta>=h&&!aplicado(c,c.vuelta));
@@ -145,6 +151,37 @@ function revisarAfectados(C,ps){
     hecho=true;
   });
   if(hecho) bump();
+}
+// Quién no puede hacer lo que recibe en un cambio porque ese día está ausente: {id,d,t} o null
+function ausenteEnCambio(m,c){ const h=hoy(); for(const x of [[c.a,c.fecha],[c.de,c.vuelta]]) if(x[1]&&x[1]>=h){ const t=m.ausente(x[0],x[1]); if(t) return {id:x[0],d:x[1],t:t}; } return null; }
+function vacHabiles(C,tipo,de,ha){ if(tipo!=='vacaciones') return; const e=errorVacaciones(de,ha,festivos(C)); if(e) throw new Error(e); }
+function sinAusencia(C,ps,l){ const m=motorServidor(C,ps); l.forEach(function(x){ if(!x[1]) return; const t=m.ausente(x[0],x[1]); if(t) throw new Error(nom(ps,x[0])+' está de '+t+' el '+fmtCorto(x[1])+' y no puede hacer servicios.'); }); }
+// Quien está ausente queda exento de todo. El núcleo y la imaginaria pasan solos a otro compañero; si la guardia sigue a su nombre, se avisa a los Masters
+function eximirAusentes(C,ps){
+  const h=hoy(), libra={}, toca={}, apunta=function(o,id,t){ (o[id]=o[id]||[]).push(t); };
+  let m=motorServidor(C,ps); const D=m.D, tope=D.add(h,200), en=enCuadrante(ps).map(function(p){return p.id;});
+  // Si ya no hace falta el relevo (se quitó la ausencia), vuelve a quien le tocaba
+  leerCam().forEach(function(c){ if(c.autor!=='auto'||c.anulado||c.estado!=='firmado'||!esParte(c)||c.grupo||c.fecha<h) return; const o=esNuc(c)?m.nucleoOf(c.fecha):m.imagOf(c.fecha); if(!o||o.aplicados.indexOf(c.id)<0||o.lista.indexOf(c.a)<0) return;
+    if(esNuc(c)?m.motivoNoNucleo(c.de,c.fecha):m.motivoNoImag(c.de,c.fecha)) return;
+    c._raw.Anulado='SI'; c._raw.AnuladoEn=ahora(); c._raw.AnuladoPor='auto'; guardarObj('Cambios',c._raw); registro('','Relevo por ausencia',nom(ps,c.de)+' vuelve a tener '+elServ(c)+' del '+fmtCorto(c.fecha)+': ya no está ausente.',c.fecha,c.id); avisarAnulado(c,[],ps,'','Ya no hace falta el relevo: se ha anulado'); });
+  m=motorServidor(C,ps);
+  const cuenta={}; const N=nucleo(C); if(N) for(let d=N.desde;d<=N.hasta;d=D.add(d,1)){ const n=m.nucleoOf(d); if(n) n.lista.forEach(function(id){ cuenta[id]=(cuenta[id]||0)+1; }); }
+  const porCubrir=function(id,d,s,mot){ if(leer('Registro').some(function(r){return r.Tipo==='Por cubrir'&&r.Dia===d&&r.Ref===s+id;})) return; const t=nom(ps,id)+' tiene '+s+' el '+fmtLargo(d)+' y '+mot+'. Hay que poner a otra persona.';
+    registro('','Por cubrir',t,d,s+id); ps.filter(function(p){return puedeMaster(p,C)&&opcionesDe(p,C).indexOf('cambios')>=0;}).forEach(function(p){ avisar(p.id,'Por cubrir: '+s.replace(/^(la|el) /,'')+' del '+fmtCorto(d),t); }); };
+  const relevo=function(tipo,d,id,mot){
+    const nu=tipo==='nucleo', s=nu?'el núcleo de reacción':'la imaginaria', ord=m.ordenDe(d).filter(function(x){return en.indexOf(x)>=0;}), i0=ord.indexOf(id), rot=ord.map(function(_,k){return ord[(i0+1+k)%ord.length];});
+    const lista=nu?m.nucleoOf(d).lista:m.imagOf(d).lista, nl=nu?[]:(m.nucleoOf(d)||{lista:[]}).lista;
+    let l=rot.filter(function(x){ return lista.indexOf(x)<0&&nl.indexOf(x)<0&&!(nu?m.motivoNoNucleo(x,d):m.motivoNoImag(x,d)); });
+    if(nu){ const x=m.xmasInfo(d), g=x&&m.sched(d).groups[x.Y], v=g?(x.block===1?g.B:g.A):null, l2=v?l.filter(function(y){return v.indexOf(y)>=0;}):l; if(l2.length) l=l2; l=l.map(function(y,k){return [y,cuenta[y]||0,k];}).sort(function(a,b){return a[1]-b[1]||a[2]-b[2];}).map(function(y){return y[0];}); }
+    if(!l.length) return porCubrir(id,d,s,mot);
+    const a=l[0], cid=nuevoId('c'); anadir('Cambios',[cid,d,id,a,'',ahora(),'auto','','','','firmado',ahora(),'','','',tipo]); if(nu){ cuenta[a]=(cuenta[a]||0)+1; cuenta[id]--; }
+    registro('','Relevo por ausencia',nom(ps,a)+' hace '+s+' del '+fmtCorto(d)+' en lugar de '+nom(ps,id)+', que '+mot+'.',d,cid);
+    apunta(libra,id,s+' del '+fmtLargo(d)+' (lo hace '+nom(ps,a)+')'); apunta(toca,a,s+' del '+fmtLargo(d)+' en lugar de '+nom(ps,id)); m=motorServidor(C,ps); };
+  if(N) for(let d=N.desde>h?N.desde:h;d<=N.hasta;d=D.add(d,1)){ const n=m.nucleoOf(d); if(n) n.lista.slice().forEach(function(id){ const mot=m.motivoNoNucleo(id,d); if(mot) relevo('nucleo',d,id,mot); }); }
+  leerInc().filter(function(i){return i.estado==='aprobada'&&i.tipo!=='presente'&&i.hasta>=h&&en.indexOf(i.miembroId)>=0;}).forEach(function(i){ const id=i.miembroId;
+    for(let d=i.desde>h?i.desde:h;d<=i.hasta&&d<=tope;d=D.add(d,1)){ if(m.imagOf(d).lista.indexOf(id)>=0) relevo('imaginaria',d,id,'está de '+m.ausente(id,d)); const f=m.finalOf(d); if(f&&f.fin.indexOf(id)>=0) porCubrir(id,d,'la guardia','está de '+m.ausente(id,d)); } });
+  Object.keys(libra).forEach(function(id){ const l=libra[id]; avisar(id,l.length>1?'Ya no tienes '+l.length+' servicios':'Ya no tienes '+l[0].split(' del ')[0],'No haces '+l.join('; ni ')+'.'); });
+  Object.keys(toca).forEach(function(id){ const l=toca[id]; avisar(id,l.length>1?'Te tocan '+l.length+' servicios nuevos':'Te toca '+l[0].split(' del ')[0],'Haces '+l.join('; y ')+', que no puede hacerlo.'); });
 }
 // ---------- cambio de guardia con imaginarias asociadas ----------
 // Cada parte la firma quien la recibe; cuando están todas, se firman a la vez. Si alguien rechaza, se cancela todo.
@@ -339,7 +376,7 @@ function accionAut(a,P,yoId){
       if(f.fin.indexOf(a2)>=0) throw new Error('Tu compañero ya está de guardia ese día.');
       if(!enCuadrante(ps).some(function(x){return x.id===a2;})) throw new Error('Tu compañero no está en el cuadrante.');
       if(v){ const g=m.finalOf(v); if(!g||g.fin.indexOf(a2)<0||g.fin.indexOf(yo.id)>=0) throw new Error('La devolución no es válida: ese día tu compañero no está de guardia o ya lo estás tú.'); }
-      sinChoque(C,ps,a2,d,f.fin.indexOf(yo.id)); if(v) sinChoque(C,ps,yo.id,v,m.finalOf(v).fin.indexOf(a2));
+      sinAusencia(C,ps,[[a2,d],[yo.id,v]]); sinChoque(C,ps,a2,d,f.fin.indexOf(yo.id)); if(v) sinChoque(C,ps,yo.id,v,m.finalOf(v).fin.indexOf(a2));
       if(leerCam().some(function(c){return !esParte(c)&&(c.estado==='pendiente'||c.estado==='aceptado')&&c.de===yo.id&&c.fecha===d;})) throw new Error('Ya tienes una solicitud pendiente para ese día.');
       // Imaginarias que el cambio deja mal: hay que nombrar a quién las hace (y lo firmarán los dos)
       const gsw={id:'g',tipo:'guardia',fecha:d,de:yo.id,a:a2,vuelta:v};
@@ -406,7 +443,7 @@ function accionAut(a,P,yoId){
       if(!f||f.fin.indexOf(c.de)<0) throw new Error(nom(ps,c.de)+' ya no está de guardia ese día. La solicitud no se puede aceptar.');
       if(f.fin.indexOf(yo.id)>=0) throw new Error('Ya estás de guardia ese día.');
       if(c.vuelta){ const g=m.finalOf(c.vuelta); if(!g||g.fin.indexOf(yo.id)<0||g.fin.indexOf(c.de)>=0) throw new Error('La devolución ya no es válida: el cuadrante ha cambiado ese día.'); }
-      sinChoque(C,ps,yo.id,c.fecha,f.fin.indexOf(c.de)); if(c.vuelta) sinChoque(C,ps,c.de,c.vuelta,m.finalOf(c.vuelta).fin.indexOf(yo.id));
+      sinAusencia(C,ps,[[yo.id,c.fecha],[c.de,c.vuelta]]); sinChoque(C,ps,yo.id,c.fecha,f.fin.indexOf(c.de)); if(c.vuelta) sinChoque(C,ps,c.de,c.vuelta,m.finalOf(c.vuelta).fin.indexOf(yo.id));
       sinProblemaImag(C,ps,c);
       sinProblemaNucleo(C,ps,c);
       const so=solape(C,ps,c);
@@ -455,7 +492,7 @@ function accionAut(a,P,yoId){
       if(!f||f.fin.indexOf(de)<0) throw new Error(nom(ps,de)+' no está de guardia el '+fmtCorto(d)+'.');
       if(f.fin.indexOf(a2)>=0) throw new Error(nom(ps,a2)+' ya está de guardia el '+fmtCorto(d)+'.');
       if(v){ const g=m.finalOf(v); if(!g||g.fin.indexOf(a2)<0) throw new Error(nom(ps,a2)+' no está de guardia el '+fmtCorto(v)+'.'); if(g.fin.indexOf(de)>=0) throw new Error(nom(ps,de)+' ya está de guardia el '+fmtCorto(v)+'.'); }
-      sinChoque(C,ps,a2,d,f.fin.indexOf(de)); if(v) sinChoque(C,ps,de,v,m.finalOf(v).fin.indexOf(a2));
+      sinAusencia(C,ps,[[a2,d],[de,v]]); sinChoque(C,ps,a2,d,f.fin.indexOf(de)); if(v) sinChoque(C,ps,de,v,m.finalOf(v).fin.indexOf(a2));
       sinSeguidas(C,ps,{fecha:d,de:de,a:a2,vuelta:v});
       sinProblemaImag(C,ps,{fecha:d,de:de,a:a2,vuelta:v});
       sinProblemaNucleo(C,ps,{fecha:d,de:de,a:a2,vuelta:v});
@@ -480,7 +517,7 @@ function accionAut(a,P,yoId){
       if(!enCuadrante(ps).some(function(x){return x.id===yo.id;})) throw new Error('No estás en el cuadrante.');
       const ts=tipoSub(P); if(!SOLICITABLES[ts.tipo]) throw new Error('Tipo no válido.');
       const de=fecha(P.desde,'desde'), ha=P.hasta?fecha(P.hasta,'hasta'):de; if(ha<de) throw new Error('La fecha final es anterior a la inicial.');
-      if(de<hoy()) throw new Error('No puedes solicitar días pasados.');
+      if(de<hoy()) throw new Error('No puedes solicitar días pasados.'); vacHabiles(C,ts.tipo,de,ha);
       const id=nuevoId('i');
       anadir('Incidencias',[id,yo.id,ts.tipo,de,ha,String(P.nota||'').slice(0,200),ahora(),yo.id,'pendiente','','',ts.subtipo]);
       encolar('solicitud',{id:id,que:'solicitada'});
@@ -505,6 +542,7 @@ function accionAut(a,P,yoId){
     case 'addInc': {
       soloMaster('incidencias'); const mid=existe(P.miembroId); const ts=tipoSub(P); if(!TIPOS[ts.tipo]) throw new Error('Tipo no válido.');
       const de=fecha(P.desde,'desde'), ha=P.hasta?fecha(P.hasta,'hasta'):de; if(ha<de) throw new Error('La fecha final es anterior a la inicial.');
+      vacHabiles(C,ts.tipo,de,ha);
       if(ts.tipo==='presente'){ const e=conflictosPresente(C,ps,[mid],de,ha); if(e.length) throw new Error('No se puede poner presente / tiro: '+e.join('; ')+'.'); }
       const id=nuevoId('i');
       anadir('Incidencias',[id,mid,ts.tipo,de,ha,String(P.nota||'').slice(0,200),ahora(),yo.id,'aprobada',yo.id,ahora(),ts.subtipo]);
@@ -525,6 +563,7 @@ function accionAut(a,P,yoId){
       soloMaster('incidencias'); const i=leerInc().find(function(x){return x.id===P.id;}); if(!i) throw new Error('Esa incidencia ya no existe.');
       const ts=tipoSub({tipo:P.tipo||i.tipo,subtipo:P.subtipo!=null?P.subtipo:i.subtipo}); if(!TIPOS[ts.tipo]) throw new Error('Tipo no válido.');
       const de=fecha(P.desde||i.desde,'desde'), ha=fecha(P.hasta||P.desde||i.hasta,'hasta'); if(ha<de) throw new Error('La fecha final es anterior a la inicial.');
+      if(i.tipo!==ts.tipo||i.desde!==de||i.hasta!==ha) vacHabiles(C,ts.tipo,de,ha); // las antiguas se pueden editar sin mover sus fechas
       if(ts.tipo==='presente'){ const otras=leerInc().filter(function(x){return x.id!==i.id;}); const m=crearMotor(estadoMotor(C,ps,{inc:otras}));
         for(let d=de;d<=ha;d=m.D.add(d,1)){ const c=m.conflictoPresente(i.miembroId,d); if(c) throw new Error('No se puede poner presente / tiro: '+nom(ps,i.miembroId)+' '+c+' el '+fmtCorto(d)+'.'); } }
       const antes=descInc(i)+' '+rango(i);
@@ -554,7 +593,7 @@ function accionAut(a,P,yoId){
       if(f.fin.indexOf(cub)>=0) throw new Error(nom(ps,cub)+' ya está de guardia ese día.');
       if(!enCuadrante(ps).some(function(x){return x.id===cub;})) throw new Error(nom(ps,cub)+' no está en el cuadrante.');
       if(leerCob().some(function(c){return c.fecha===d&&(c.ausente===aus||c.cubre===cub);})) throw new Error('Ya hay una cobertura registrada para esa persona ese día.');
-      sinChoque(C,ps,cub,d,f.fin.indexOf(aus));
+      sinAusencia(C,ps,[[cub,d]]); sinChoque(C,ps,cub,d,f.fin.indexOf(aus));
       const id=nuevoId('a'); anadir('Coberturas',[id,d,aus,cub,motivo,yo.id,ahora()]);
       registro(yo.id,'Cobertura de imaginaria',nom(ps,cub)+' entra a cubrir a '+nom(ps,aus)+' el '+fmtCorto(d)+' (registrado por '+yo.nombre+'). Motivo: '+motivo+'. No hace su siguiente guardia y el cuadrante se reordena.',d,id);
       avisar(cub,'Cubres la guardia del '+fmtCorto(d),'Consta que entras de imaginaria a cubrir a '+nom(ps,aus)+' en la guardia del '+fmtLargo(d)+'. Ya no haces tu siguiente guardia; el cuadrante se ha reordenado, revisa tus próximas guardias.\n\nMotivo: '+motivo);
@@ -580,7 +619,7 @@ function accionAut(a,P,yoId){
       const ids=ms.filter(String); if(new Set(ids).size!==ids.length) throw new Error('Hay una persona repetida en el mismo día.');
       const motivo=String(P.motivo||'').trim().slice(0,300); if(!motivo) throw new Error('Escribe el motivo del cambio y por qué.');
       const antes=(function(){ const f=motorServidor(C,ps).finalOf(d); return f?f.fin.filter(Boolean):[]; })();
-      const e=leerEd()[d]; ms.forEach(function(x,i){ if(x&&antes.indexOf(x)<0) sinChoque(C,ps,x,d,i); });
+      const e=leerEd()[d]; ms.forEach(function(x,i){ if(x&&antes.indexOf(x)<0){ sinAusencia(C,ps,[[x,d]]); sinChoque(C,ps,x,d,i); } });
       const row=[d,JSON.stringify(ms),yo.id,ahora(),motivo];
       if(e) escribir('Ediciones',e._row,row); else anadir('Ediciones',row);
       registro(yo.id,'Día editado',yo.nombre+' edita a mano el '+fmtCorto(d)+': '+ms.map(function(x){return x?nom(ps,x):sis.ciclo?'':'por cubrir';}).filter(Boolean).join(', ')+'. Motivo: '+motivo,d);

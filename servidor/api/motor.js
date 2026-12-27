@@ -18,6 +18,11 @@ function diasHabiles(de,ha,festivos){
   for(;t<=fin;t+=864e5){ const d=new Date(t), w=d.getUTCDay(), iso=d.toISOString().slice(0,10); if(w!==0&&w!==6&&!f[iso]) n++; }
   return n;
 }
+// Las vacaciones se piden en días hábiles: empiezan y acaban en uno. finHabil da el último día de n días hábiles
+function finHabil(de,n,festivos){ let t=Date.UTC(+de.slice(0,4),+de.slice(5,7)-1,+de.slice(8,10)), d=de; n=Math.max(1,Math.min(200,+n||1)); for(let k=0;k<1000;k++){ d=new Date(t).toISOString().slice(0,10); if(diasHabiles(d,d,festivos)&&--n<=0) break; t+=864e5; } return d; }
+function errorVacaciones(de,ha,festivos){
+  const mal=function(d){ if(diasHabiles(d,d,festivos)) return ''; const w=new Date(Date.UTC(+d.slice(0,4),+d.slice(5,7)-1,+d.slice(8,10))).getUTCDay(); return w===6?'es sábado':w===0?'es domingo':'es festivo'; };
+  const a=mal(de), b=mal(ha); return a?'Las vacaciones no pueden empezar el '+(+de.slice(8))+'/'+de.slice(5,7)+' porque '+a+'. Elige un día hábil.':b?'Las vacaciones no pueden acabar el '+(+ha.slice(8))+'/'+ha.slice(5,7)+' porque '+b+'. Elige un día hábil.':''; }
 // Motor con unos cambios nuevos ya aplicados (para simular)
 function motorCon(st,sws){
   const ids=sws.map(function(x){return x.id;});
@@ -158,6 +163,8 @@ function crearMotor(st){
     for(const i of l){ if(i.tipo==='vacaciones'&&i.desde===man) return 'víspera de vacaciones'; }
     return null;
   }
+  // Ausencia aprobada ese mismo día (vacaciones, permiso o baja): exime de todos los servicios. Devuelve el nombre o null
+  function ausente(id,d){ for(const i of incBy[id]||[]) if(BLOQ[i.tipo]&&i.desde<=d&&d<=(i.hasta||i.desde)) return etiquetaInc(i).n.toLowerCase(); return null; }
   function xmasStart(Y){ if(nav[Y]&&/^\d{4}-\d{2}-\d{2}$/.test(String(nav[Y]))) return String(nav[Y]); const d24=Y+'-12-24'; return D.add(d24,-((D.dow(d24)+6)%7)); }
   function xmasInfo(d){ if(!sistemaDe(d).navidad) return null; const y=+d.slice(0,4); for(const Y of [y,y-1]){ const s=xmasStart(Y); if(d>=s&&d<=D.add(s,13)) return {Y:Y,block:d<=D.add(s,6)?1:2,start:s}; } return null; }
   // Toma los siguientes disponibles hasta llenar los puestos del día; los no disponibles se saltan y el orden sigue.
@@ -344,7 +351,7 @@ function crearMotor(st){
     const avisos=[]; f.fin.forEach(function(id){ if(id){ const u=unavail(id,d); if(u) avisos.push({id:id,motivo:u}); } });
         // Imaginaria: el equipo que entra de guardia al día siguiente (con los cambios de imaginaria)
     const io=imagOf(d), imaginaria=io.lista;
-    const pres=incOk.filter(function(i){return i.tipo==='presente'&&i.desde<=d&&d<=(i.hasta||i.desde);}).map(function(p){
+    const pres=incOk.filter(function(i){return i.tipo==='presente'&&i.desde<=d&&d<=(i.hasta||i.desde)&&!ausente(i.miembroId,d);}).map(function(p){
       let conf=null;
       if(f.fin.indexOf(p.miembroId)>=0) conf='está de guardia';
       else if(imaginaria.indexOf(p.miembroId)>=0) conf='está de imaginaria';
@@ -427,7 +434,7 @@ function crearMotor(st){
     const fm=res.finMes&&res.finMes[mes];
     return {dias:dias,sig:fm?fm.sig:[],grupos:fm?fm.grupos:null};
   }
-  return {tramoH:tramoH,sistemaDe:sistemaDe,ocupacion:ocupacion,faltaDescanso:faltaDescanso,D:D,fotoMes:fotoMes,sched:sched,finalOf:finalOf,dia:dia,unavail:unavail,xmasStart:xmasStart,xmasInfo:xmasInfo,notasCambio:notasCambio,seguida:seguida,conflictoPresente:conflictoPresente,imagOf:imagOf,nucleoOf:nucleoOf,motivoNoNucleo:motivoNoNucleo,problemasNucleo:problemasNucleo,nucleoCalculado:nucleoCalculado,motivoNoImag:motivoNoImag,problemasImag:problemasImag,ordenDe:ordenDe};
+  return {tramoH:tramoH,sistemaDe:sistemaDe,ocupacion:ocupacion,faltaDescanso:faltaDescanso,D:D,fotoMes:fotoMes,sched:sched,finalOf:finalOf,dia:dia,unavail:unavail,ausente:ausente,xmasStart:xmasStart,xmasInfo:xmasInfo,notasCambio:notasCambio,seguida:seguida,conflictoPresente:conflictoPresente,imagOf:imagOf,nucleoOf:nucleoOf,motivoNoNucleo:motivoNoNucleo,problemasNucleo:problemasNucleo,nucleoCalculado:nucleoCalculado,motivoNoImag:motivoNoImag,problemasImag:problemasImag,ordenDe:ordenDe};
 }
 // Divide un cuadrante en dos a partir de un día. idsB: quiénes pasan al segundo. La rotación de cada parte sigue por quien tocaba.
 function dividirCuadrante(st,desde,idsB,sisA,sisB){
@@ -439,4 +446,4 @@ function dividirCuadrante(st,desde,idsB,sisA,sisB){
   return {A:Object.assign({},st,{orden:oA,ordenHist:hist,sistemas:conSis(sisA)}),
     B:{orden:oB,ordenHist:[],ancla:{fecha:desde,miembroId:sig.filter(enB)[0]},navidad:st.navidad,nucleo:null,inc:st.inc,ed:{},cambios:[],bloqueos:{},coberturas:[],horizonte:st.horizonte,sistemas:sisB?[Object.assign({},sisB,{desde:'0000-01-01'})]:conSis()}};
 }
-export {crearMotor,normSistema,etiquetaInc,diasHabiles,motorCon,problemasImagNuevos,problemaImagCambio,problemasNucleoNuevos,errorCambioNucleo,errorCambioImag,dividirCuadrante,equiposCiclo,repartirEquipos,porTurnoCiclo,PERMISOS};
+export {crearMotor,normSistema,etiquetaInc,diasHabiles,finHabil,errorVacaciones,motorCon,problemasImagNuevos,problemaImagCambio,problemasNucleoNuevos,errorCambioNucleo,errorCambioImag,dividirCuadrante,equiposCiclo,repartirEquipos,porTurnoCiclo,PERMISOS};
